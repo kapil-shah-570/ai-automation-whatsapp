@@ -1,0 +1,58 @@
+import type { CookieOptions, Request, Response } from 'express';
+import * as svc from './auth.service';
+import { ok, created } from '../../common/responses';
+import { env, isProd } from '../../config/env';
+
+export const REFRESH_COOKIE = 'aba_rt';
+const cookieOpts: CookieOptions = {
+  httpOnly: true, secure: isProd, sameSite: 'lax', path: '/api/v1/auth', maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400_000,
+};
+const client = (req: Request) => ({ ip: req.ip, userAgent: req.get('user-agent')?.slice(0, 300) });
+const sendSession = (res: Response, r: { user: unknown; accessToken: string; refreshToken: string }, status = 200) => {
+  res.cookie(REFRESH_COOKIE, r.refreshToken, cookieOpts);
+  return (status === 201 ? created : ok)(res, { user: r.user, accessToken: r.accessToken });
+};
+
+export const register = async (req: Request, res: Response) => sendSession(res, await svc.register(req.body, client(req)), 201);
+export const login = async (req: Request, res: Response) => sendSession(res, await svc.login(req.body.email, req.body.password, client(req)));
+export const refresh = async (req: Request, res: Response) => {
+  try {
+    sendSession(res, await svc.refresh(req.cookies?.[REFRESH_COOKIE], client(req)));
+  } catch (err) {
+    res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+    throw err;
+  }
+};
+export const logout = async (req: Request, res: Response) => {
+  await svc.logout(req.cookies?.[REFRESH_COOKIE]);
+  res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+  ok(res, { loggedOut: true });
+};
+export const logoutAll = async (req: Request, res: Response) => {
+  await svc.logoutAll(req.auth!.userId);
+  res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+  ok(res, { loggedOut: true });
+};
+export const forgot = async (req: Request, res: Response) => {
+  await svc.forgotPassword(req.body.email);
+  ok(res, { message: 'If an account exists for that email, a reset link has been sent.' });
+};
+export const reset = async (req: Request, res: Response) => {
+  await svc.resetPassword(req.body.token, req.body.password);
+  ok(res, { message: 'Password updated. Please sign in.' });
+};
+export const verifyEmail = async (req: Request, res: Response) => {
+  await svc.verifyEmail(req.body.token);
+  ok(res, { verified: true });
+};
+export const resendVerification = async (req: Request, res: Response) => {
+  await svc.resendVerification(req.auth!.userId);
+  ok(res, { sent: true });
+};
+export const changePassword = async (req: Request, res: Response) => {
+  await svc.changePassword(req.auth!.userId, req.body.currentPassword, req.body.newPassword);
+  res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+  ok(res, { message: 'Password changed. Please sign in again.' });
+};
+export const acceptInvite = async (req: Request, res: Response) => sendSession(res, await svc.acceptInvitation(req.body, client(req)), 201);
+export const me = async (req: Request, res: Response) => ok(res, await svc.me(req.auth!.userId, req.auth!.orgId));

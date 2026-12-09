@@ -1,0 +1,14 @@
+node_modules
+node_modules.nosync
+dist
+.next
+.next.nosync
+coverage
+*.log
+.env
+.env.local
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/logs/*
+!backend/logs/.gitkeep
+.DS_Store

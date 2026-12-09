@@ -1,0 +1,46 @@
+import { EventEmitter } from 'node:events';
+import { logger } from '../common/logger';
+
+/**
+ * In-process domain event bus. Handlers must be fast and should hand off real work to BullMQ
+ * (so it is durable and works when API and workers run as separate processes).
+ */
+export interface DomainEvents {
+  'customer.created': { organizationId: string; customerId: string; source?: string };
+  'customer.updated': { organizationId: string; customerId: string; changes: string[] };
+  'customers.imported': { organizationId: string; importId: string; customerIds: string[]; createdCount: number };
+  'whatsapp.message_received': { organizationId: string; customerId: string; conversationId: string; messageId: string; text: string };
+  'email.event': { organizationId: string; customerId?: string; messageId: string; event: string };
+  'campaign.scheduled': { organizationId: string; campaignId: string };
+  'campaign.completed': { organizationId: string; campaignId: string };
+  'form.submitted': { organizationId: string; formKey: string; data: Record<string, unknown>; customerId?: string };
+  'webhook.received': { organizationId: string; hookKey: string; payload: unknown };
+  'custom.event': { organizationId: string; name: string; payload: Record<string, unknown>; customerId?: string };
+  'approval.decided': { organizationId: string; approvalId: string; status: string; resourceType: string; resourceId: string };
+  'job.dead_lettered': { organizationId?: string; queue: string; jobName: string; failedJobId: string; error: string };
+  'conversation.escalated': { organizationId: string; conversationId: string; reason: string };
+}
+export type DomainEventName = keyof DomainEvents;
+
+class TypedBus {
+  private ee = new EventEmitter();
+  constructor() { this.ee.setMaxListeners(50); }
+  on<K extends DomainEventName>(name: K, fn: (payload: DomainEvents[K]) => unknown) {
+    this.ee.on(name, (p) => {
+      Promise.resolve()
+        .then(() => fn(p))
+        .catch((err) => logger.error({ err, event: name }, 'Event handler failed'));
+    });
+  }
+  emit<K extends DomainEventName>(name: K, payload: DomainEvents[K]) {
+    this.ee.emit(name, payload);
+  }
+  onAny(fn: (name: DomainEventName, payload: unknown) => unknown) {
+    const orig = this.ee.emit.bind(this.ee);
+    this.ee.emit = (name: string | symbol, ...args: unknown[]) => {
+      Promise.resolve().then(() => fn(name as DomainEventName, args[0])).catch((err) => logger.error({ err }, 'onAny handler failed'));
+      return orig(name, ...args);
+    };
+  }
+}
+export const bus = new TypedBus();

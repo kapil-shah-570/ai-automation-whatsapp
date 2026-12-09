@@ -1,0 +1,50 @@
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import compression from 'compression';
+import cookieParser from 'cookie-parser';
+import pinoHttp from 'pino-http';
+import mongoose from 'mongoose';
+import swaggerUi from 'swagger-ui-express';
+import { env } from './config/env';
+import { logger } from './common/logger';
+import { requestId } from './middleware/request-id';
+import { errorHandler, notFoundHandler } from './middleware/error-handler';
+import { rateLimit } from './middleware/rate-limit';
+import { apiRouter } from './routes';
+import { redis } from './database/redis';
+import { openApiSpec } from './config/openapi';
+
+export const createApp = () => {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  app.use(requestId);
+  app.use(helmet());
+  const origins = env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
+  app.use(cors({ origin: (o, cb) => cb(null, !o || origins.includes(o)), credentials: true }));
+  app.use(compression());
+  // Keep raw body for webhook signature verification (WhatsApp/Meta X-Hub-Signature-256 etc.)
+  app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { (req as express.Request).rawBody = buf; } }));
+  app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+  app.use(cookieParser());
+  app.use(pinoHttp({ logger, customProps: (req) => ({ requestId: (req as express.Request).requestId }), autoLogging: { ignore: (req) => req.url?.startsWith('/health') ?? false } }));
+
+  app.get('/health', (_req, res) => res.json({ status: 'ok', uptime: process.uptime() }));
+  app.get('/health/ready', async (_req, res) => {
+    const mongo = mongoose.connection.readyState === 1;
+    let redisOk = false;
+    try { redisOk = (await redis().ping()) === 'PONG'; } catch { redisOk = false; }
+    res.status(mongo && redisOk ? 200 : 503).json({ status: mongo && redisOk ? 'ready' : 'degraded', mongo, redis: redisOk });
+  });
+
+  app.get('/api/docs.json', (_req, res) => res.json(openApiSpec));
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+  app.use('/api/v1', rateLimit({ windowSec: 60, max: 600, prefix: 'api' }), apiRouter);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+};

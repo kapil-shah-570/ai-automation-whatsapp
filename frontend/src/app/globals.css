@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand-50: #eef6ff;
+  --color-brand-100: #d9eaff;
+  --color-brand-200: #bcdaff;
+  --color-brand-300: #8ec3ff;
+  --color-brand-400: #59a1ff;
+  --color-brand-500: #337dfc;
+  --color-brand-600: #1d5ef1;
+  --color-brand-700: #1549de;
+  --color-brand-800: #183db4;
+  --color-brand-900: #1a388e;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --surface-2: #f2f4f7;
+  --border: #e4e7ec;
+  --text: #101828;
+  --muted: #667085;
+}
+.dark {
+  --bg: #0b0f17;
+  --surface: #111827;
+  --surface-2: #1a2233;
+  --border: #253048;
+  --text: #e6e9ef;
+  --muted: #98a2b3;
+}
+
+@layer base {
+  html { color-scheme: light; }
+  html.dark { color-scheme: dark; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  *:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+}
+
+@utility bg-surface { background-color: var(--surface); }
+@utility bg-surface-2 { background-color: var(--surface-2); }
+@utility bg-app { background-color: var(--bg); }
+@utility border-default { border-color: var(--border); }
+@utility text-default { color: var(--text); }
+@utility text-muted { color: var(--muted); }
