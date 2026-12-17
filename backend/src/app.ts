@@ -23,8 +23,12 @@ export const createApp = () => {
   app.use(requestId);
   app.use(helmet());
   const origins = env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
-  app.use(cors({ origin: (o, cb) => cb(null, !o || origins.includes(o)), credentials: true }));
-  app.use(compression());
+  // Public workflow hooks (web forms) may be posted from any site, without credentials.
+  app.use(cors((req, cb) => cb(null, req.url?.startsWith('/api/v1/hooks/')
+    ? { origin: true, credentials: false, methods: ['POST'] }
+    : { origin: (o: string | undefined, done: (e: Error | null, allow?: boolean) => void) => done(null, !o || origins.includes(o)), credentials: true })));
+  // SSE must not be buffered by compression.
+  app.use(compression({ filter: (req, res) => !req.path.endsWith('/realtime/stream') && compression.filter(req, res) }));
   // Keep raw body for webhook signature verification (WhatsApp/Meta X-Hub-Signature-256 etc.)
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { (req as express.Request).rawBody = buf; } }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));

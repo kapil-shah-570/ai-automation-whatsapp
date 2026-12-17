@@ -1,0 +1,1 @@
+export interface WaStatus { connected: boolean; status: string; lastError?: string; config: { phoneNumberId: string; wabaId: string; verified?: { displayPhone?: string; verifiedName?: string; qualityRating?: string; messagingLimitTier?: string } } | null; webhook: { url: string; verifyToken: string | null; platformSecretConfigured: boolean } }

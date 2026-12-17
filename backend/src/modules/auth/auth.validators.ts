@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidTimezone } from '../../common/utils/timezone';
 
 export const passwordSchema = z
   .string()
@@ -13,6 +14,8 @@ export const registerSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   email: z.email().transform((e) => e.toLowerCase()),
   password: passwordSchema,
+  /** Browser timezone, so quiet hours and schedules use the owner's local time. */
+  timezone: z.string().max(60).refine(isValidTimezone).optional().catch(undefined),
 });
 export const loginSchema = z.object({ email: z.email().transform((e) => e.toLowerCase()), password: z.string().min(1).max(128) });
 export const forgotSchema = z.object({ email: z.email().transform((e) => e.toLowerCase()) });

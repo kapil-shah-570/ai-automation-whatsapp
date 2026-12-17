@@ -6,6 +6,8 @@ const BACKEND_URL = process.env.BACKEND_URL ?? 'http://localhost:4000';
 const nextConfig: NextConfig = {
   // '.nosync' suffix keeps build output out of iCloud Drive sync on macOS Desktop/Documents folders.
   distDir: process.env.NEXT_DIST_DIR ?? '.next.nosync',
+  // Self-contained server bundle for the Docker image (node server.js).
+  output: 'standalone',
   reactStrictMode: true,
   poweredByHeader: false,
   // Same-origin proxy so the httpOnly refresh cookie is first-party and no CORS is needed.

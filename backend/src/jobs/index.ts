@@ -1,8 +1,46 @@
+import { registerNotificationJobs, registerNotificationSubscriptions } from '../modules/notifications/notifications.jobs';
+import { registerCrmJobs, scheduleCrmJobs } from '../modules/crm/crm.jobs';
+import { registerImportJobs } from '../modules/customer-import/import.jobs';
+import { registerWhatsAppJobs, scheduleWhatsAppJobs } from '../modules/whatsapp/whatsapp.jobs';
+import { registerEmailJobs, scheduleEmailJobs } from '../modules/email/email.jobs';
+import { registerCampaignJobs, scheduleCampaignJobs } from '../modules/campaigns/campaigns.jobs';
+import { registerAiJobs, registerAiSubscriptions } from '../modules/ai/ai.jobs';
+import { registerSocialJobs, scheduleSocialJobs } from '../modules/social/social.jobs';
+import { registerAutomationJobs, registerAutomationSubscriptions } from '../modules/automation/automation.jobs';
+import { registerReportJobs, scheduleReportJobs } from '../modules/reports/reports.jobs';
+import { registerInsightJobs, scheduleInsightJobs } from '../modules/social-insights/insights.jobs';
+
+let registered = false;
 /**
- * Imports every module's job processors and event subscriptions so they self-register.
- * Used by the worker process and, when RUN_WORKERS_IN_API=true, the API process.
- * `schedulers` installs repeatable (cron) jobs; only one process type should do it, but it is idempotent.
+ * Registers every module's job processors and event subscriptions.
+ * Event subscriptions are needed in every process that emits events (API + worker);
+ * processors only execute where workers run. `schedulers` installs repeatable jobs (idempotent).
  */
-export const registerAllJobs = async (_opts: { schedulers?: boolean } = {}) => {
-  // Modules append their registrations here as they are implemented.
+export const registerAllJobs = async (opts: { schedulers?: boolean } = {}) => {
+  if (!registered) {
+    registered = true;
+    registerNotificationJobs();
+    registerNotificationSubscriptions();
+    registerCrmJobs();
+    registerImportJobs();
+    registerWhatsAppJobs();
+    registerEmailJobs();
+    registerCampaignJobs();
+    registerAiJobs();
+    registerAiSubscriptions();
+    registerSocialJobs();
+    registerAutomationJobs();
+    registerAutomationSubscriptions();
+    registerReportJobs();
+    registerInsightJobs();
+  }
+  if (opts.schedulers) {
+    await scheduleCrmJobs();
+    await scheduleWhatsAppJobs();
+    await scheduleCampaignJobs();
+    await scheduleEmailJobs();
+    await scheduleSocialJobs();
+    await scheduleReportJobs();
+    await scheduleInsightJobs();
+  }
 };

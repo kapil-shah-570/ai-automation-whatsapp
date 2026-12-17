@@ -37,7 +37,7 @@ const sendVerification = async (user: { _id: unknown; email: string; fullName: s
   await sendSystemEmail(user.email, 'Verify your email', `<p>Hi ${user.fullName},</p><p>Please verify your email: <a href="${link}">${link}</a></p>`, `Verify your email: ${link}`);
 };
 
-export const register = async (input: { organizationName: string; fullName: string; email: string; password: string }, client: ClientInfo) => {
+export const register = async (input: { organizationName: string; fullName: string; email: string; password: string; timezone?: string }, client: ClientInfo) => {
   if (!env.MULTI_TENANT && (await OrganizationModel.estimatedDocumentCount()) > 0) {
     throw Forbidden('Public registration is closed. Ask an administrator for an invitation.');
   }
@@ -48,7 +48,7 @@ export const register = async (input: { organizationName: string; fullName: stri
   const { org, user } = await withOptionalTransaction(async (session) => {
     let slug = slugify(input.organizationName);
     if (await OrganizationModel.exists({ slug })) slug = `${slug}-${randomToken(3)}`;
-    const [org] = await OrganizationModel.create([{ name: input.organizationName, slug }], { session });
+    const [org] = await OrganizationModel.create([{ name: input.organizationName, slug, ...(input.timezone ? { settings: { timezone: input.timezone } } : {}) }], { session });
     const [user] = await UserModel.create(
       [{ organizationId: org._id, email: input.email, fullName: input.fullName, passwordHash, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
       { session },

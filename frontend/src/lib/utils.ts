@@ -29,3 +29,11 @@ export const toQuery = (params: Record<string, unknown>) => {
   const s = sp.toString();
   return s ? `?${s}` : '';
 };
+
+/** Human-friendly send duration at a given throttle, e.g. "2 h 47 min". */
+export const sendDuration = (count: number, perMinute: number) => {
+  const min = Math.ceil(count / Math.max(1, perMinute));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h} h ${min % 60} min`;
+};

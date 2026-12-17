@@ -5,17 +5,22 @@ import { logger } from '../common/logger';
  * In-process domain event bus. Handlers must be fast and should hand off real work to BullMQ
  * (so it is durable and works when API and workers run as separate processes).
  */
+/** Provenance for events caused by a workflow run (loop protection). */
+export interface WfOrigin { depth: number; chain: string[]; runId: string }
+
 export interface DomainEvents {
   'customer.created': { organizationId: string; customerId: string; source?: string };
-  'customer.updated': { organizationId: string; customerId: string; changes: string[] };
+  'customer.updated': { organizationId: string; customerId: string; changes: string[]; _wf?: WfOrigin };
+  'tag.added': { organizationId: string; customerId: string; tags: string[]; _wf?: WfOrigin };
   'customers.imported': { organizationId: string; importId: string; customerIds: string[]; createdCount: number };
   'whatsapp.message_received': { organizationId: string; customerId: string; conversationId: string; messageId: string; text: string };
+  'email.message_received': { organizationId: string; customerId: string; conversationId: string; messageId: string; text: string };
   'email.event': { organizationId: string; customerId?: string; messageId: string; event: string };
   'campaign.scheduled': { organizationId: string; campaignId: string };
   'campaign.completed': { organizationId: string; campaignId: string };
-  'form.submitted': { organizationId: string; formKey: string; data: Record<string, unknown>; customerId?: string };
-  'webhook.received': { organizationId: string; hookKey: string; payload: unknown };
-  'custom.event': { organizationId: string; name: string; payload: Record<string, unknown>; customerId?: string };
+  'form.submitted': { organizationId: string; formKey: string; data: Record<string, unknown>; customerId?: string; eventId?: string };
+  'webhook.received': { organizationId: string; hookKey: string; payload: unknown; customerId?: string; eventId?: string };
+  'custom.event': { organizationId: string; name: string; payload: Record<string, unknown>; customerId?: string; eventId?: string; _wf?: WfOrigin };
   'approval.decided': { organizationId: string; approvalId: string; status: string; resourceType: string; resourceId: string };
   'job.dead_lettered': { organizationId?: string; queue: string; jobName: string; failedJobId: string; error: string };
   'conversation.escalated': { organizationId: string; conversationId: string; reason: string };

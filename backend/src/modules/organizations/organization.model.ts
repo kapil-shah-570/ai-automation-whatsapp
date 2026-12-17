@@ -35,6 +35,24 @@ const organizationSchema = new Schema(
         autoReplyEnabled: { type: Boolean, default: false },
         confidenceThreshold: { type: Number, default: 0.7, min: 0, max: 1 },
         escalationKeywords: { type: [String], default: ['refund', 'lawyer', 'complaint', 'cancel', 'urgent'] },
+        /** AI answers customer emails received in a connected support mailbox. */
+        emailAutoReplyEnabled: { type: Boolean, default: false },
+        /** When the AI hands over to a human, tell the customer a colleague will follow up (max once per 12h per conversation). */
+        holdingReplyEnabled: { type: Boolean, default: false },
+        holdingReplyText: { type: String, trim: true, maxlength: 500 },
+        /** Email sign-off used by AI replies, e.g. "Best regards,\nSara – Acme Support". */
+        signature: { type: String, trim: true, maxlength: 300 },
+      },
+      /** Social insights: what to watch in the market (Instagram) and the last refresh outcome. */
+      insights: {
+        hashtags: { type: [String], default: [] },
+        competitors: { type: [String], default: [] },
+        lastRefreshedAt: Date,
+        lastErrors: { type: [String], default: [] },
+      },
+      automation: {
+        /** Hosts that "Call webhook" workflow steps may reach (exact host match). */
+        allowedWebhookHosts: { type: [String], default: [] },
       },
     },
   },

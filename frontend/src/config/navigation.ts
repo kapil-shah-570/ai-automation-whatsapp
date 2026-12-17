@@ -1,17 +1,33 @@
 import {
-  LayoutDashboard, Users, Upload, Filter, Megaphone, MessageCircle, Mail, MessagesSquare, Bot, BookOpen, Sparkles, Share2,
-  CalendarDays, Workflow, LayoutTemplate, CheckSquare, BarChart3, FileText, Plug, Bell, UserCog, ScrollText, Settings, type LucideIcon,
+  Home, Send, LayoutDashboard, Users, Upload, Filter, Megaphone, MessageCircle, Mail, MessagesSquare, Bot, BookOpen, Sparkles, Share2,
+  CalendarDays, History, TrendingUp, Layers, Workflow, LayoutTemplate, CheckSquare, FileText, Plug, Bell, UserCog, ScrollText, Settings, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem { href: string; label: string; icon: LucideIcon; permission?: string }
 export interface NavGroup { label: string; items: NavItem[] }
 
+/** The simple everyday menu: what a front-desk handler needs, nothing more. */
+export const PRIMARY_NAV: NavItem[] = [
+  { href: '/dashboard', label: 'Home', icon: Home },
+  { href: '/conversations', label: 'Inbox', icon: MessagesSquare, permission: 'conversations:read' },
+  { href: '/send/whatsapp', label: 'Send WhatsApp', icon: MessageCircle, permission: 'campaigns:write' },
+  { href: '/send/email', label: 'Send Email', icon: Send, permission: 'campaigns:write' },
+  { href: '/send/both', label: 'Send to both', icon: Layers, permission: 'campaigns:write' },
+  { href: '/customers', label: 'Contacts', icon: Users, permission: 'customers:read' },
+  { href: '/history', label: 'Message history', icon: History, permission: 'conversations:read' },
+  { href: '/ai-setup', label: 'AI Auto-Reply', icon: Bot, permission: 'ai:use' },
+  { href: '/insights', label: 'Social insights', icon: TrendingUp, permission: 'social:read' },
+  { href: '/automations', label: 'Automations', icon: Workflow, permission: 'automation:read' },
+  { href: '/integrations', label: 'Connections', icon: Plug, permission: 'integrations:manage' },
+  { href: '/settings', label: 'Settings', icon: Settings },
+];
+
+/** Advanced tools, shown under "More tools". */
 export const NAVIGATION: NavGroup[] = [
-  { label: 'Overview', items: [{ href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'analytics:read' }] },
+  { label: 'Overview', items: [{ href: '/analytics', label: 'Analytics', icon: LayoutDashboard, permission: 'analytics:read' }] },
   {
     label: 'CRM',
     items: [
-      { href: '/customers', label: 'Customers', icon: Users, permission: 'customers:read' },
       { href: '/imports', label: 'Imports', icon: Upload, permission: 'imports:manage' },
       { href: '/segments', label: 'Segments', icon: Filter, permission: 'customers:read' },
     ],
@@ -20,16 +36,15 @@ export const NAVIGATION: NavGroup[] = [
     label: 'Engagement',
     items: [
       { href: '/campaigns', label: 'Campaigns', icon: Megaphone, permission: 'campaigns:read' },
-      { href: '/conversations', label: 'Inbox', icon: MessagesSquare, permission: 'conversations:read' },
-      { href: '/whatsapp', label: 'WhatsApp', icon: MessageCircle, permission: 'whatsapp:manage' },
-      { href: '/email', label: 'Email', icon: Mail, permission: 'email:manage' },
+      { href: '/whatsapp', label: 'WhatsApp templates', icon: MessageCircle, permission: 'whatsapp:manage' },
+      { href: '/email', label: 'Email templates', icon: Mail, permission: 'campaigns:read' },
     ],
   },
   {
     label: 'AI',
     items: [
-      { href: '/ai-assistant', label: 'AI Assistant', icon: Bot, permission: 'ai:use' },
       { href: '/knowledge-base', label: 'Knowledge Base', icon: BookOpen, permission: 'knowledge:manage' },
+      { href: '/ai-assistant', label: 'AI testing & logs', icon: Bot, permission: 'ai:use' },
       { href: '/marketing', label: 'AI Marketing', icon: Sparkles, permission: 'marketing:use' },
     ],
   },
@@ -50,21 +65,19 @@ export const NAVIGATION: NavGroup[] = [
   },
   {
     label: 'Insights',
-    items: [
-      { href: '/analytics', label: 'Analytics', icon: BarChart3, permission: 'analytics:read' },
-      { href: '/reports', label: 'Reports', icon: FileText, permission: 'analytics:read' },
-    ],
+    items: [{ href: '/reports', label: 'Reports', icon: FileText, permission: 'analytics:read' }],
   },
   {
     label: 'Administration',
     items: [
-      { href: '/integrations', label: 'Integrations', icon: Plug, permission: 'integrations:manage' },
       { href: '/notifications', label: 'Notifications', icon: Bell, permission: 'notifications:read' },
       { href: '/team', label: 'Team', icon: UserCog, permission: 'users:read' },
       { href: '/audit-logs', label: 'Audit Logs', icon: ScrollText, permission: 'audit:read' },
-      { href: '/settings', label: 'Settings', icon: Settings },
     ],
   },
 ];
 
-export const ROUTE_LABELS: Record<string, string> = Object.fromEntries(NAVIGATION.flatMap((g) => g.items.map((i) => [i.href.slice(1), i.label])));
+export const ROUTE_LABELS: Record<string, string> = {
+  ...Object.fromEntries([...PRIMARY_NAV, ...NAVIGATION.flatMap((g) => g.items)].map((i) => [i.href.slice(1), i.label])),
+  dashboard: 'Home', send: 'Send', whatsapp: 'WhatsApp', email: 'Email', analytics: 'Analytics',
+};

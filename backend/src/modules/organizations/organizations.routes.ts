@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { isValidTimezone } from '../../common/utils/timezone';
+import { recheckDeferredCampaigns } from '../campaigns/campaigns.service';
 import { authenticate, authorize } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import { asyncHandler as h } from '../../common/utils/async-handler';
@@ -16,7 +18,7 @@ const settingsSchema = z.object({
   name: z.string().trim().min(2).max(160).optional(),
   settings: z
     .object({
-      timezone: z.string().max(60).optional(),
+      timezone: z.string().max(60).refine(isValidTimezone, 'Unknown timezone (use a name like Asia/Kathmandu)').optional(),
       defaultCountry: z.string().length(2).optional(),
       defaultLanguage: z.string().max(10).optional(),
       brand: z.object({
@@ -32,6 +34,10 @@ const settingsSchema = z.object({
       }).partial().optional(),
       ai: z.object({
         autoReplyEnabled: z.boolean(), confidenceThreshold: z.number().min(0).max(1), escalationKeywords: z.array(z.string().max(60)).max(100),
+        emailAutoReplyEnabled: z.boolean(), holdingReplyEnabled: z.boolean(), holdingReplyText: z.string().trim().max(500), signature: z.string().trim().max(300),
+      }).partial().optional(),
+      automation: z.object({
+        allowedWebhookHosts: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+(:\d{1,5})?$/, 'Host name only, e.g. hooks.example.com')).max(50),
       }).partial().optional(),
     })
     .optional(),
@@ -55,7 +61,9 @@ organizationsRouter.get('/current', h(async (req, res) => {
 organizationsRouter.patch('/current', authorize('settings:manage'), validate({ body: settingsSchema }), h(async (req, res) => {
   const org = await OrganizationModel.findByIdAndUpdate(req.auth!.orgId, { $set: flatten(req.body) }, { returnDocument: 'after', runValidators: true }).lean();
   if (!org) throw NotFound('Organization');
-  await audit(req, 'organization.updated', 'organization', String(org._id), { fields: Object.keys(flatten(req.body)) });
+  const changed = Object.keys(flatten(req.body));
+  await audit(req, 'organization.updated', 'organization', String(org._id), { fields: changed });
+  if (changed.some((k) => k === 'settings.timezone' || k.startsWith('settings.messaging.quietHours'))) await recheckDeferredCampaigns(String(org._id));
   ok(res, org);
 }));
 

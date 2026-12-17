@@ -31,6 +31,14 @@ const schema = z.object({
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_CHAT_MODEL: z.string().default('gpt-4o-mini'),
   OPENAI_EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
+  /** Speech-to-text model for WhatsApp voice notes. */
+  OPENAI_TRANSCRIPTION_MODEL: z.string().default('whisper-1'),
+  /** LinkedIn REST API version (YYYYMM). LinkedIn retires each version about a year after release: bump yearly. */
+  LINKEDIN_API_VERSION: z.string().regex(/^\d{6}$/).default('202610'),
+  /** Optional MongoDB Atlas Vector Search index name on knowledgechunks.embedding; in-app cosine search otherwise. */
+  KB_VECTOR_INDEX: z.string().optional().default(''),
+  /** Allow workflow webhooks / n8n on private networks (self-hosted n8n). Off by default (SSRF protection). */
+  AUTOMATION_ALLOW_PRIVATE_WEBHOOKS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   WHATSAPP_GRAPH_VERSION: z.string().default('v21.0'),
   WHATSAPP_APP_SECRET: z.string().optional().default(''),
   WHATSAPP_WEBHOOK_VERIFY_TOKEN: z.string().optional().default(''),

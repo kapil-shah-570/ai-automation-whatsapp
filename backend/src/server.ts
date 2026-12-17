@@ -11,7 +11,7 @@ import { closeBullConnections } from './queue/connection';
 const main = async () => {
   await connectMongo();
   await redis().ping();
-  await registerAllJobs();
+  await registerAllJobs({ schedulers: env.RUN_WORKERS_IN_API });
   if (env.RUN_WORKERS_IN_API) {
     startWorkers();
     logger.warn('RUN_WORKERS_IN_API=true: workers running inside the API process (development convenience)');

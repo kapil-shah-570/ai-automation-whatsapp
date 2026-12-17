@@ -5,6 +5,7 @@ import { MulterError } from 'multer';
 import { AppError } from '../common/errors';
 import { logger } from '../common/logger';
 import { isProd } from '../config/env';
+import { WhatsAppApiError } from '../modules/whatsapp/whatsapp.client';
 
 export const notFoundHandler: RequestHandler = (req, res) => {
   res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: `Route ${req.method} ${req.path} not found` } });
@@ -18,6 +19,11 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
 
   if (err instanceof AppError) {
     ({ statusCode: status, code, message, details } = err);
+  } else if (err instanceof WhatsAppApiError) {
+    // Meta rejected the request: show its message instead of a generic 500.
+    status = err.authError ? 400 : err.status >= 500 || err.status === 429 ? 502 : 400;
+    code = err.authError ? 'WHATSAPP_AUTH_ERROR' : 'WHATSAPP_ERROR';
+    message = err.authError ? 'WhatsApp rejected the access token. Update it on the Connections page.' : `WhatsApp: ${err.message}`;
   } else if (err instanceof ZodError) {
     status = 400;
     code = 'VALIDATION_ERROR';

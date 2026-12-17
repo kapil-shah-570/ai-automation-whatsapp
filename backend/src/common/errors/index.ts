@@ -16,7 +16,7 @@ export const NotFound = (what = 'Resource') => new AppError(404, 'NOT_FOUND', `$
 export const Conflict = (msg = 'Conflict', details?: unknown) => new AppError(409, 'CONFLICT', msg, details);
 export const Unprocessable = (msg: string, details?: unknown) => new AppError(422, 'UNPROCESSABLE', msg, details);
 /** An external integration is not configured / credentials missing. */
-export const IntegrationNotConfigured = (name: string, details?: unknown) =>
-  new AppError(424, 'INTEGRATION_NOT_CONFIGURED', `${name} integration is not configured or not connected`, details);
+export const IntegrationNotConfigured = (name: string, details?: unknown, message?: string) =>
+  new AppError(424, 'INTEGRATION_NOT_CONFIGURED', message ?? `${name} is not connected yet. Connect it on the Connections page.`, details);
 export const ProviderError = (provider: string, msg: string, details?: unknown) =>
   new AppError(502, 'PROVIDER_ERROR', `${provider}: ${msg}`, details);

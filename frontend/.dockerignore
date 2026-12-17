@@ -1,0 +1,10 @@
+node_modules
+.next
+.next.nosync
+coverage
+tests
+.env
+.env.*
+!.env.example
+*.log
+tsconfig.tsbuildinfo

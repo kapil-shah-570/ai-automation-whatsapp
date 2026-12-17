@@ -21,7 +21,7 @@ export const QUEUE_POLICIES: Record<QueueName, { attempts: number; backoffMs: nu
   whatsapp: { attempts: 5, backoffMs: 5_000, concurrency: 10, timeoutMs: 30_000, limiter: { max: 60, duration: 1000 } },
   email: { attempts: 5, backoffMs: 10_000, concurrency: 10, timeoutMs: 60_000, limiter: { max: 20, duration: 1000 } },
   campaigns: { attempts: 3, backoffMs: 15_000, concurrency: 2, timeoutMs: 15 * 60_000 },
-  ai: { attempts: 3, backoffMs: 5_000, concurrency: 4, timeoutMs: 120_000 },
+  ai: { attempts: 3, backoffMs: 5_000, concurrency: 4, timeoutMs: 10 * 60_000 },
   social: { attempts: 4, backoffMs: 30_000, concurrency: 3, timeoutMs: 120_000 },
   workflows: { attempts: 3, backoffMs: 5_000, concurrency: 10, timeoutMs: 120_000 },
   notifications: { attempts: 3, backoffMs: 5_000, concurrency: 10, timeoutMs: 30_000 },

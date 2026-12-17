@@ -19,7 +19,7 @@ export default function RegisterPage() {
   const onSubmit = async (v: Form) => {
     setError(null);
     try {
-      await startSession(await api.post<{ accessToken: string; user: User }>('/auth/register', v));
+      await startSession(await api.post<{ accessToken: string; user: User }>('/auth/register', { ...v, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
       router.replace('/dashboard');
     } catch (e) {
       setError(errorMessage(e));
