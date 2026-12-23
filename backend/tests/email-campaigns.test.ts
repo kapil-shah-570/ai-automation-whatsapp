@@ -8,12 +8,14 @@ import { MessageModel } from '../src/modules/conversations/message.model';
 import { CustomerModel } from '../src/modules/customers/customer.model';
 import { SuppressionModel } from '../src/modules/suppressions/suppression.model';
 import { dispatchCampaign, finalizeRunningCampaigns, quietHoursDelay } from '../src/modules/campaigns/campaigns.service';
-import { unsubscribeToken, verifyUnsubscribeToken } from '../src/modules/email/email.service';
-import { normalizeSes, verifySns, type SnsMessage, snsStringToSign } from '../src/modules/email/email.webhooks';
+import { unsubscribeToken, verifyUnsubscribeToken } from '../src/modules/email/sending/email.service';
+import { normalizeSes, verifySns, type SnsMessage, snsStringToSign } from '../src/modules/email/tracking/email.webhooks';
 
 const realFetch = globalThis.fetch;
 const resendCalls: { url: string; body?: Record<string, unknown> }[] = [];
 let resendFail: number | null = null;
+/** Answer the next N sends with 429 "slow down" (Retry-After: 1 s). */
+let resendRateLimited = 0;
 
 /** Test double for the Resend HTTP API only. */
 const mockResend = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
@@ -23,6 +25,7 @@ const mockResend = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async 
   if (url.endsWith('/domains')) return json(200, { data: [{ id: 'd1', name: 'test.dev', status: 'verified' }] });
   if (url.endsWith('/emails')) {
     resendCalls.push({ url, body: JSON.parse(String(init?.body)) });
+    if (resendRateLimited > 0) { resendRateLimited--; return new Response(JSON.stringify({ name: 'rate_limit_exceeded', message: 'Too many requests' }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '1' } }); }
     if (resendFail) return json(resendFail, { message: 'Invalid `from` field' });
     return json(200, { id: crypto.randomUUID() });
   }
@@ -59,7 +62,7 @@ const setup = async () => {
 };
 
 describe('email', () => {
-  it('connects Resend with a live test, hides secrets and sends a service email with unsubscribe headers', async () => {
+  it('connects Resend with a live test, hides secrets and sends a one-to-one email without newsletter headers', async () => {
     const { token, connect, mk } = await setup();
     expect(connect.status).toBe(200);
     expect(connect.body.data.test.ok).toBe(true);
@@ -73,7 +76,19 @@ describe('email', () => {
     await waitFor(async () => (await MessageModel.findById(sent.body.data._id))?.status === 'sent');
     const call = resendCalls.at(-1)!;
     expect(call.body!.subject).toMatch(/^Hi Cust a/);
-    expect((call.body!.headers as Record<string, string>)['List-Unsubscribe']).toMatch(/public\/unsubscribe\?token=/);
+    // A one-to-one email must not look like a newsletter (Gmail would file it under Promotions), and must not join an old same-subject conversation.
+    const h = call.body!.headers as Record<string, string>;
+    expect(h['List-Unsubscribe']).toBeUndefined();
+    expect(h['X-Entity-Ref-ID']).toBe(sent.body.data._id);
+    expect(h['In-Reply-To']).toBeUndefined();
+
+    // Marketing email keeps one-click unsubscribe (required by Gmail/Yahoo for bulk senders).
+    const promo = await request(app).post('/api/v1/email/send').set(auth(token)).send({ customerId: await mk(`p${uniq()}@x.dev`), subject: 'Sale', html: '<p>Deals</p>', purpose: 'marketing' });
+    expect(promo.status).toBe(201);
+    await waitFor(async () => (await MessageModel.findById(promo.body.data._id))?.status === 'sent');
+    const ph = resendCalls.at(-1)!.body!.headers as Record<string, string>;
+    expect(ph['List-Unsubscribe']).toMatch(/public\/unsubscribe\?token=/);
+    expect(ph['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(call.body!.from).toBe('"Test Co" <hello@test.dev>');
   });
 
@@ -100,6 +115,16 @@ describe('email', () => {
     resendFail = null;
     expect(resendCalls.length - before).toBe(1);
   });
+
+  it('waits out a 429 "slow down" from the provider instead of failing the email', async () => {
+    const { token, mk } = await setup();
+    const cid = await mk(`rl${uniq()}@x.dev`);
+    resendRateLimited = 2;
+    const before = resendCalls.length;
+    const sent = await request(app).post('/api/v1/email/send').set(auth(token)).send({ customerId: cid, subject: 'Hi', html: '<p>x</p>' });
+    await waitFor(async () => (await MessageModel.findById(sent.body.data._id))?.status === 'sent', 25000);
+    expect(resendCalls.length - before).toBe(3);
+  }, 30000);
 
   it('unsubscribe link requires confirmation (POST) and opts the customer out', async () => {
     const { user, mk } = await setup();
@@ -172,6 +197,8 @@ describe('campaigns', () => {
     });
     expect(c.status).toBe(201);
     const id = c.body.data._id;
+    // Bulk email needs no approval by default; this organization turned it on.
+    await request(app).patch('/api/v1/organizations/current').set(auth(token)).send({ settings: { approvals: { bulkEmail: true } } }).expect(200);
     const launch = await request(app).post(`/api/v1/campaigns/${id}/launch`).set(auth(token)).send({});
     expect(launch.body.data.approvalRequired).toBe(true);
     expect(launch.body.data.campaign.status).toBe('pending_approval');
@@ -206,11 +233,22 @@ describe('campaigns', () => {
     expect(recipients.body.meta.total).toBe(2);
   });
 
+  it('sends straight away by default: no approval needed', async () => {
+    const { token, mk } = await setup();
+    const cid = await mk(`d${uniq()}@x.dev`);
+    const c = await request(app).post('/api/v1/campaigns').set(auth(token)).send({ name: 'Direct', channel: 'email', audience: { type: 'customers', customerIds: [cid] }, content: { email: { subject: 's', html: '<p>b</p>' } } });
+    const launch = await request(app).post(`/api/v1/campaigns/${c.body.data._id}/launch`).set(auth(token)).send({}).expect(200);
+    expect(launch.body.data.approvalRequired).toBe(false);
+    expect(launch.body.data.campaign.status).not.toBe('pending_approval');
+    expect((await request(app).get('/api/v1/approvals?status=pending').set(auth(token))).body.data).toHaveLength(0);
+  });
+
   it('rejected campaigns return to an editable state; viewers cannot launch', async () => {
     const { token, mk } = await setup();
     const cid = await mk(`h${uniq()}@x.dev`);
     const c = await request(app).post('/api/v1/campaigns').set(auth(token)).send({ name: 'R', channel: 'email', audience: { type: 'customers', customerIds: [cid] }, content: { email: { subject: 's', html: '<p>b</p>' } } });
     const id = c.body.data._id;
+    await request(app).patch('/api/v1/organizations/current').set(auth(token)).send({ settings: { approvals: { bulkEmail: true } } }).expect(200);
     await request(app).post(`/api/v1/campaigns/${id}/launch`).set(auth(token)).send({}).expect(200);
     const a = (await request(app).get('/api/v1/approvals?status=pending').set(auth(token))).body.data[0];
     await request(app).post(`/api/v1/approvals/${a._id}/decision`).set(auth(token)).send({ status: 'rejected', note: 'tone' }).expect(200);

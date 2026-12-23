@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileDown } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Badge, Button, Card, CardHeader, Field, Input, StatusBadge } from '@/components/ui';
 import { usePagedList } from '@/hooks/use-paged-list';

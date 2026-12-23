@@ -7,6 +7,7 @@ import { notify } from './notifications.service';
 export const registerNotificationJobs = () => {
   registerProcessor<{ to: string; subject: string; html: string; text?: string }>(QUEUES.notifications, 'email', async (job) => {
     const r = await sendSystemEmail(job.data.to, job.data.subject, job.data.html, job.data.text);
+    if (r.error) throw new Error(`System email failed: ${r.error}`); // retried by the queue
     return { delivered: r.delivered };
   });
 };

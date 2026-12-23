@@ -3,39 +3,30 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Archive, Copy, Pause, Play, Plus, Rocket, Save, Trash2, Undo2, Zap } from 'lucide-react';
+import { AlertTriangle, Plus, Save } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
-import { RequirePermission } from '@/components/layout/auth-guard';
-import { Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, EmptyState, ErrorState, Field, Input, Modal, PageLoader, Select, StatusBadge, Switch, Tabs, Textarea } from '@/components/ui';
-import { RuleBuilder } from '@/components/shared/rule-builder';
-import { ConfigFields } from './_components/config-fields';
+import { RequirePermission } from '@/components/layout/require-permission';
+import { Badge, Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorState, PageLoader, StatusBadge, Tabs } from '@/components/ui';
 import { StepCard } from './_components/step-card';
-import { CONTEXT_FIELDS, STEP_GROUPS, STEP_LABELS, TRIGGER_FIELDS, TRIGGER_LABELS, PLACEHOLDER_HINT, defaultStep, defaultTriggerConfig, nextStepId } from '@/components/automation/workflow-meta';
+import { PLACEHOLDER_HINT, defaultStep, nextStepId } from '@/components/automation/workflow-meta';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import { usePermission } from '@/lib/permissions';
 import { formatDateTime } from '@/lib/utils';
-import type { WfConditions, WfDefinition, WfStep, Workflow } from '@/types/api';
-import { HookPanel } from './_components/hook-panel';
+import type { WfDefinition, WfStep, Workflow } from '@/types/api';
 import { RunNowModal } from './_components/run-now-modal';
 import { Versions } from './_components/versions';
 import { WorkflowRuns } from './_components/workflow-runs';
+import { WorkflowActions } from './_components/workflow-actions';
+import { TriggerCard } from './_components/trigger-card';
+import { ConditionsCard } from './_components/conditions-card';
+import { WorkflowSettingsCard } from './_components/workflow-settings-card';
+import { AddStepModal } from './_components/add-step-modal';
+import { PublishModal } from './_components/publish-modal';
+import { emptyConds } from './_lib/empty-conditions';
+import { groupIssues } from './_lib/group-issues';
 
-const emptyConds: WfConditions = { match: 'all', conditions: [] };
-
-/** Splits server issues into per-step and general messages. */
-const groupIssues = (issues: string[], steps: WfStep[]) => {
-  const byStep: Record<string, string[]> = {};
-  const general: string[] = [];
-  for (const i of issues) {
-    const named = i.match(/Step "([^"]+)"/)?.[1];
-    const idx = i.match(/^steps\.(\d+)\./)?.[1];
-    const id = named ?? (idx !== undefined ? steps[Number(idx)]?.id : undefined);
-    if (id) (byStep[id] ??= []).push(i.replace(/^steps\.\d+\./, '')); else general.push(i);
-  }
-  return { byStep, general };
-};
-
+/** Workflow builder: trigger, conditions, steps, runs, versions and settings of one workflow. */
 export default function WorkflowBuilderPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -106,17 +97,8 @@ export default function WorkflowBuilderPage() {
         title={meta.name || 'Workflow'}
         description={<span className="flex flex-wrap items-center gap-2"><StatusBadge status={wf.status} />{wf.publishedVersion ? <Badge tone="blue">v{wf.publishedVersion} live</Badge> : <Badge>never published</Badge>}{(dirty || wf.hasUnpublishedChanges) && wf.publishedVersion > 0 && <Badge tone="yellow">unpublished changes</Badge>}{wf.nextRunAt && <span className="text-xs text-muted">Next run {formatDateTime(wf.nextRunAt)}</span>}<Link href="/automation" className="text-xs text-brand-600 hover:underline">← All workflows</Link></span>}
         actions={canManage && (
-          <div className="flex flex-wrap gap-2">
-            {wf.status !== 'archived' && <Button variant="outline" onClick={() => save.mutate(undefined)} loading={save.isPending} disabled={!dirty}><Save className="h-4 w-4" /> Save draft</Button>}
-            {wf.status !== 'archived' && <Button onClick={() => setPublishOpen(true)}><Rocket className="h-4 w-4" /> Publish</Button>}
-            {wf.publishedVersion > 0 && wf.status !== 'active' && wf.status !== 'archived' && <Button variant="outline" onClick={() => action.mutate('activate')} loading={action.isPending}><Play className="h-4 w-4" /> Activate</Button>}
-            {wf.status === 'active' && <Button variant="outline" onClick={() => action.mutate('pause')} loading={action.isPending}><Pause className="h-4 w-4" /> Pause</Button>}
-            {wf.publishedVersion > 0 && wf.status !== 'archived' && <Button variant="outline" onClick={() => setRunOpen(true)}><Zap className="h-4 w-4" /> Run now</Button>}
-            <Button variant="ghost" onClick={() => duplicate.mutate(undefined)} aria-label="Duplicate"><Copy className="h-4 w-4" /></Button>
-            {wf.status === 'archived'
-              ? <><Button variant="outline" onClick={() => action.mutate('restore')}><Undo2 className="h-4 w-4" /> Restore</Button><Button variant="danger" onClick={() => setConfirm('delete')}><Trash2 className="h-4 w-4" /> Delete</Button></>
-              : <Button variant="ghost" onClick={() => setConfirm('archive')} aria-label="Archive"><Archive className="h-4 w-4" /></Button>}
-          </div>
+          <WorkflowActions wf={wf} dirty={dirty} saving={save.isPending} acting={action.isPending} onSave={() => save.mutate(undefined)} onPublish={() => setPublishOpen(true)}
+            onAction={(a) => action.mutate(a)} onRunNow={() => setRunOpen(true)} onDuplicate={() => duplicate.mutate(undefined)} onConfirm={setConfirm} />
         )}
       />
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ key: 'builder', label: 'Builder' }, { key: 'runs', label: 'Runs', count: wf.stats.runs }, { key: 'versions', label: 'Versions', count: wf.versionCount }, { key: 'settings', label: 'Settings' }]} />
@@ -126,29 +108,8 @@ export default function WorkflowBuilderPage() {
           {issues.general.length > 0 && (
             <Card className="border-amber-300 dark:border-amber-800"><CardBody className="flex gap-3 text-sm"><AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" /><div><p className="font-medium">Fix these before publishing</p><ul className="mt-1 list-disc pl-5">{issues.general.map((i) => <li key={i}>{i}</li>)}</ul></div></CardBody></Card>
           )}
-          <Card>
-            <CardHeader title="1. Trigger" description="What starts this workflow." />
-            <CardBody className="space-y-4">
-              <fieldset disabled={readOnly}>
-                <Field label="When">
-                  <Select value={def.trigger.type} onChange={(e) => update({ ...def, trigger: { type: e.target.value, config: defaultTriggerConfig(e.target.value) } })}>
-                    {Object.entries(TRIGGER_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                  </Select>
-                </Field>
-              </fieldset>
-              <ConfigFields specs={TRIGGER_FIELDS[def.trigger.type] ?? []} value={def.trigger.config ?? {}} onChange={(c) => update({ ...def, trigger: { ...def.trigger, config: c } })} disabled={readOnly} />
-              {['form.submitted', 'webhook.received'].includes(def.trigger.type) && <HookPanel workflowId={id} type={def.trigger.type} canManage={canManage} active={wf.status === 'active' && wf.triggerType === def.trigger.type} />}
-            </CardBody>
-          </Card>
-          <Card>
-            <CardHeader title="2. Conditions" description="Only continue when these match (customer fields, trigger data, time of day). Leave empty to always run." />
-            <CardBody className="space-y-3">
-              <fieldset disabled={readOnly}>
-                <RuleBuilder value={def.conditions ?? emptyConds} onChange={(r) => update({ ...def, conditions: { ...(def.conditions ?? emptyConds), ...r } })} extraFields={CONTEXT_FIELDS} />
-              </fieldset>
-              <ConfigFields specs={[{ key: 'segmentId', label: 'And customer is in segment', kind: 'segment' }]} value={def.conditions ?? emptyConds} onChange={(c) => update({ ...def, conditions: c as WfConditions })} disabled={readOnly} />
-            </CardBody>
-          </Card>
+          <TriggerCard def={def} update={update} readOnly={readOnly} wf={wf} canManage={canManage} />
+          <ConditionsCard def={def} update={update} readOnly={readOnly} />
           <div className="flex items-center justify-between">
             <div><h2 className="font-semibold">3. Steps</h2><p className="text-xs text-muted">{PLACEHOLDER_HINT}</p></div>
             {!readOnly && <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add step</Button>}
@@ -165,35 +126,11 @@ export default function WorkflowBuilderPage() {
       {tab === 'runs' && <WorkflowRuns workflowId={id} />}
       {tab === 'versions' && <Versions workflowId={id} canManage={canManage && wf.status !== 'archived'} onRestored={() => { setEdit(null); setTab('builder'); }} />}
       {tab === 'settings' && (
-        <Card>
-          <CardBody className="space-y-4">
-            <fieldset disabled={readOnly} className="space-y-4">
-              <Field label="Name"><Input value={meta.name} onChange={(e) => updateMeta({ name: e.target.value })} /></Field>
-              <Field label="Description"><Textarea rows={3} value={meta.description} onChange={(e) => updateMeta({ description: e.target.value })} /></Field>
-              <Switch label="Allow customers to enter again" description="Off: each customer goes through this workflow once. On: again after the cooldown." checked={meta.allowReentry} onChange={(v) => updateMeta({ allowReentry: v })} disabled={readOnly} />
-              {meta.allowReentry && <Field label="Cooldown (hours)"><Input type="number" min={0} value={meta.reentryCooldownHours} onChange={(e) => updateMeta({ reentryCooldownHours: Number(e.target.value) })} /></Field>}
-            </fieldset>
-            {canManage && <Button onClick={() => save.mutate(undefined)} loading={save.isPending} disabled={!dirty}><Save className="h-4 w-4" /> Save</Button>}
-            <p className="text-xs text-muted">Settings apply immediately to new runs; trigger and steps apply when published. Runs already in progress keep the version they started with.</p>
-          </CardBody>
-        </Card>
+        <WorkflowSettingsCard meta={meta} updateMeta={updateMeta} readOnly={readOnly} canManage={canManage} dirty={dirty} saving={save.isPending} onSave={() => save.mutate(undefined)} />
       )}
 
-      <Modal open={adding} onClose={() => setAdding(false)} title="Add a step" size="lg">
-        <div className="space-y-4">
-          {STEP_GROUPS.map((g) => (
-            <div key={g.label}>
-              <p className="mb-2 text-xs font-semibold uppercase text-muted">{g.label}</p>
-              <div className="grid gap-2 sm:grid-cols-2">{g.types.map((t) => <Button key={t} variant="outline" className="justify-start" onClick={() => addStep(t)}>{STEP_LABELS[t]}</Button>)}</div>
-            </div>
-          ))}
-        </div>
-      </Modal>
-      <Modal open={publishOpen} onClose={() => setPublishOpen(false)} title="Publish workflow" description="Validates the draft and makes it the live version. In-progress runs keep their version."
-        footer={<><Button variant="ghost" onClick={() => setPublishOpen(false)}>Cancel</Button><Button onClick={() => publish.mutate(undefined)} loading={publish.isPending}><Rocket className="h-4 w-4" /> Publish</Button></>}>
-        <Field label="Version note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What changed?" /></Field>
-        {wf.status !== 'active' && <p className="mt-3 text-sm text-muted">After publishing, activate the workflow to start listening for triggers.</p>}
-      </Modal>
+      <AddStepModal open={adding} onClose={() => setAdding(false)} onPick={addStep} />
+      <PublishModal open={publishOpen} onClose={() => setPublishOpen(false)} note={note} setNote={setNote} publishing={publish.isPending} onPublish={() => publish.mutate(undefined)} active={wf.status === 'active'} />
       {runOpen && <RunNowModal workflowId={id} onClose={() => setRunOpen(false)} />}
       <ConfirmDialog open={confirm === 'archive'} onClose={() => setConfirm(null)} onConfirm={() => action.mutate('archive')} loading={action.isPending} danger title="Archive workflow?" message="Triggers stop and every run in progress is cancelled. You can restore it later." confirmLabel="Archive" />
       <ConfirmDialog open={confirm === 'delete'} onClose={() => setConfirm(null)} onConfirm={() => remove.mutate(undefined)} loading={remove.isPending} danger title="Delete workflow?" message="This permanently deletes the workflow and its execution history." confirmLabel="Delete" />

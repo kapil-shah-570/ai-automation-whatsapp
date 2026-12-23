@@ -18,6 +18,10 @@ export function BrandTab() {
           <Field label="Target audience"><Textarea rows={2} {...register('targetAudience')} /></Field>
           <Field label="Marketing objectives"><Textarea rows={2} {...register('objectives')} /></Field>
           <Field label="Website"><Input {...register('website')} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Logo link" hint="An https:// link to your logo (PNG or JPG). Shown at the top of designed emails."><Input placeholder="https://…/logo.png" {...register('logoUrl')} /></Field>
+            <Field label="Brand colour" hint="A colour code like #1a5fd0, used for email buttons, links and banners."><Input placeholder="#1a5fd0" {...register('color')} /></Field>
+          </div>
           <Field label="Competitor information (supplied by you)"><Textarea rows={3} {...register('competitors')} /></Field>
           <Button type="submit" loading={save.isPending}>Save</Button>
         </form>

@@ -16,8 +16,10 @@ import { setConsent } from '../customers/customers.service';
 import { normalizePhone } from '../../common/utils/phone';
 import { publishRealtime } from '../../events/realtime';
 import { bus } from '../../events/bus';
-import { queueWhatsAppMessage } from '../whatsapp/whatsapp.service';
+import { applyTemplateStatus, queueWhatsAppMessage } from '../whatsapp/whatsapp.service';
+import { explainWaError } from '../whatsapp/wa-errors';
 import { rateLimit } from '../../middleware/rate-limit';
+import { touchWebhookState } from './webhook-state.model';
 
 export const whatsappWebhookRouter = Router();
 
@@ -28,23 +30,53 @@ whatsappWebhookRouter.get('/', h(async (req, res) => {
   const challenge = String(req.query['hub.challenge'] ?? '');
   if (mode !== 'subscribe' || !token) { res.sendStatus(403); return; }
   const platformOk = !!env.WHATSAPP_WEBHOOK_VERIFY_TOKEN && timingSafeEqualStr(token, env.WHATSAPP_WEBHOOK_VERIFY_TOKEN);
-  const orgOk = platformOk || !!(await IntegrationModel.exists({ provider: 'whatsapp', 'config.verifyToken': token }));
-  if (!orgOk) { res.sendStatus(403); return; }
+  const org = await IntegrationModel.findOne({ provider: 'whatsapp', 'config.verifyToken': token }).select('organizationId').lean();
+  if (!platformOk && !org) {
+    logger.warn({ ip: req.ip }, 'WhatsApp webhook verification failed: unknown verify token');
+    res.sendStatus(403);
+    return;
+  }
+  const now = new Date();
+  if (org) await touchWebhookState(org.organizationId, { verifiedAt: now, verifiedWith: 'organization' });
+  // The platform token is shared: every organization using it counts as verified.
+  else await IntegrationModel.find({ provider: 'whatsapp', status: { $ne: 'disconnected' } }).select('organizationId').lean()
+    .then((all) => Promise.all(all.map((i) => touchWebhookState(i.organizationId, { verifiedAt: now, verifiedWith: 'platform' }))));
   res.status(200).type('text/plain').send(challenge);
 }));
 
-/** Candidate app secrets: platform secret + the secret stored on the integration that owns the phone number. */
-const candidateSecrets = async (body: any): Promise<string[]> => { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const secrets = env.WHATSAPP_APP_SECRET ? [env.WHATSAPP_APP_SECRET] : [];
-  const pnid = body?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
+/**
+ * The integration an event belongs to: by phone number ID (messages, statuses), or by WhatsApp Business Account ID
+ * (entry.id: template reviews and account events carry no phone number). Supports many accounts side by side.
+ */
+export const integrationForEntry = async (entry: any, change?: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const pnid = (change ?? entry?.changes?.[0])?.value?.metadata?.phone_number_id;
   if (pnid) {
-    const integ = await findIntegrationByLookup('whatsapp', String(pnid));
-    if (integ?.credentials) {
-      const creds = decryptJson<{ appSecret?: string }>(integ.credentials);
-      if (creds.appSecret) secrets.push(creds.appSecret);
+    const byPhone = await findIntegrationByLookup('whatsapp', String(pnid));
+    if (byPhone) return byPhone;
+  }
+  return entry?.id ? IntegrationModel.findOne({ provider: 'whatsapp', 'config.wabaId': String(entry.id), status: { $ne: 'disconnected' } }).select('+credentials').lean() : null;
+};
+
+/**
+ * The integrations a webhook payload touches, each with the app secrets that may sign for it (the platform
+ * secret + that integration's own). A payload can carry several entries, and the worker routes every entry to
+ * its own organization, so each one must be covered: otherwise a payload signed with one organization's secret
+ * could smuggle in events for another organization's number.
+ */
+const payloadIntegrations = async (body: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const platform = env.WHATSAPP_APP_SECRET ? [env.WHATSAPP_APP_SECRET] : [];
+  const found = new Map<string, { organizationId: unknown; secrets: string[] }>();
+  const entries = Array.isArray(body?.entry) ? body.entry.slice(0, 50) : [];
+  for (const entry of entries) {
+    const changes = Array.isArray(entry?.changes) && entry.changes.length ? entry.changes.slice(0, 50) : [undefined];
+    for (const change of changes) {
+      const integ = await integrationForEntry(entry, change);
+      if (!integ || found.has(String(integ._id))) continue;
+      const own = integ.credentials ? decryptJson<{ appSecret?: string }>(integ.credentials).appSecret : undefined;
+      found.set(String(integ._id), { organizationId: integ.organizationId, secrets: [...platform, ...(own ? [own] : [])] });
     }
   }
-  return secrets;
+  return { platform, integrations: [...found.values()] };
 };
 
 export const verifySignature = (raw: Buffer, header: string | undefined, secrets: string[]) => {
@@ -55,13 +87,29 @@ export const verifySignature = (raw: Buffer, header: string | undefined, secrets
 
 whatsappWebhookRouter.post('/', rateLimit({ windowSec: 60, max: 3000, prefix: 'wa-hook', key: (r) => r.ip ?? '' }), h(async (req, res) => {
   const raw = req.rawBody ?? Buffer.from('');
-  const secrets = await candidateSecrets(req.body);
-  if (!verifySignature(raw, req.header('x-hub-signature-256'), secrets)) {
+  const { platform, integrations } = await payloadIntegrations(req.body);
+  const sig = req.header('x-hub-signature-256');
+  // Every organization in the payload must be signed for; a payload for no known number needs a platform signature.
+  const bad = integrations.find((i) => !verifySignature(raw, sig, i.secrets));
+  const valid = integrations.length ? !bad : verifySignature(raw, sig, platform);
+  const organizationId = (bad ?? integrations[0])?.organizationId;
+  const secrets = bad?.secrets ?? integrations[0]?.secrets ?? platform;
+  if (!valid) {
     logger.warn({ ip: req.ip, hasSecrets: secrets.length > 0 }, 'Rejected WhatsApp webhook: invalid signature');
+    if (organizationId) {
+      const why = !secrets.length ? 'No app secret saved: add the Meta App Secret to the WhatsApp connection.' : !req.header('x-hub-signature-256') ? 'Request had no X-Hub-Signature-256 header.' : 'Signature did not match: the App Secret saved does not belong to the Meta app sending this webhook.';
+      await touchWebhookState(organizationId, { lastErrorAt: new Date(), lastError: why });
+      await logIntegration(String(organizationId), 'whatsapp', 'webhook.signature_invalid', false, why);
+    }
     res.sendStatus(401);
     return;
   }
   if (req.body?.object !== 'whatsapp_business_account') { res.sendStatus(200); return; }
+  if (organizationId) {
+    const field = req.body?.entry?.[0]?.changes?.[0]?.field;
+    const v = req.body?.entry?.[0]?.changes?.[0]?.value ?? {};
+    await touchWebhookState(organizationId, { lastReceivedAt: new Date(), lastEventType: v.messages ? 'message' : v.statuses ? 'status' : field ?? 'event' }, { received: 1 });
+  }
   // Acknowledge fast; process durably in the worker. Duplicate deliveries share a job id.
   await enqueue(QUEUES.whatsapp, 'webhook', { payload: req.body }, { idempotencyKey: `wa-hook-${sha256(raw.toString('utf8'))}` });
   res.sendStatus(200);
@@ -75,12 +123,16 @@ const extractBody = (m: any): { type: string; body?: string; media?: Record<stri
   switch (m.type) {
     case 'text': return { type: 'text', body: m.text?.body };
     case 'button': return { type: 'button', body: m.button?.text, interactive: m.button };
-    case 'interactive': return { type: 'interactive', body: m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title, interactive: m.interactive };
+    case 'interactive': return { type: 'interactive', body: m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? (m.interactive?.nfm_reply ? '[form reply]' : undefined), interactive: m.interactive };
     case 'image': case 'video': case 'audio': case 'document': case 'sticker': {
       const media = m[m.type] ?? {};
       return { type: m.type, body: media.caption, media: { id: media.id, mimeType: media.mime_type, caption: media.caption, filename: media.filename } };
     }
-    case 'location': return { type: 'location', body: `📍 ${m.location?.name ?? ''} ${m.location?.latitude},${m.location?.longitude}`.trim() };
+    case 'location': {
+      const l = m.location ?? {};
+      const where = [l.name, l.address].filter(Boolean).join(', ');
+      return { type: 'location', body: `📍 ${where ? `${where} ` : ''}https://maps.google.com/?q=${l.latitude},${l.longitude}`, interactive: { location: { latitude: l.latitude, longitude: l.longitude, name: l.name, address: l.address } } };
+    }
     case 'reaction': return { type: 'reaction', body: m.reaction?.emoji };
     case 'contacts': {
       // Shared contact cards: keep names and numbers as text so staff and the AI can use them.
@@ -129,7 +181,7 @@ const handleInbound = async (orgId: string, m: any, contacts: any[]) => { // esl
   const keyword = (ex.body ?? '').trim().toUpperCase();
   if (OPT_OUT.has(keyword)) {
     await setConsent(orgId, undefined, customerId, 'whatsapp', 'opted_out', 'whatsapp_keyword', `Customer sent "${keyword}"`);
-    await queueWhatsAppMessage({ organizationId: orgId, customerId, source: 'system', purpose: 'service', personalize: false, message: { type: 'text', text: 'You have been unsubscribed and will no longer receive messages from us. Reply START to resubscribe.' } }).catch(() => undefined);
+    await queueWhatsAppMessage({ organizationId: orgId, customerId, source: 'system', purpose: 'service', personalize: false, optOutConfirmation: true, message: { type: 'text', text: 'You have been unsubscribed and will no longer receive messages from us. Reply START to resubscribe.' } }).catch(() => undefined);
     return;
   }
   if (OPT_IN.has(keyword)) {
@@ -153,7 +205,7 @@ const handleStatus = async (orgId: string, s: any) => { // eslint-disable-line @
   if (status === 'failed') {
     const e = s.errors?.[0];
     msg.failedAt = at;
-    msg.error = { code: String(e?.code ?? 'UNKNOWN'), message: e?.error_data?.details ?? e?.message ?? e?.title ?? 'Delivery failed' };
+    msg.error = { code: String(e?.code ?? 'UNKNOWN'), message: explainWaError(e?.code, e?.error_data?.details ?? e?.message ?? e?.title ?? 'Delivery failed') };
   }
   await msg.save();
   await publishRealtime(orgId, 'message.status', { messageId: String(msg._id), conversationId: String(msg.conversationId), status });
@@ -165,13 +217,19 @@ export const processWhatsAppWebhook = async (job: Job<{ payload: any }>) => { //
   let handled = 0;
   for (const entry of job.data.payload?.entry ?? []) {
     for (const change of entry.changes ?? []) {
+      if (change.field === 'message_template_status_update') { if (await applyTemplateStatus(change.value ?? {})) handled++; continue; }
       if (change.field !== 'messages') continue;
       const v = change.value ?? {};
-      const pnid = v.metadata?.phone_number_id;
-      const integ = pnid ? await findIntegrationByLookup('whatsapp', String(pnid)) : null;
-      if (!integ) { logger.warn({ pnid }, 'WhatsApp webhook for unknown phone number id'); continue; }
+      const integ = await integrationForEntry(entry, change);
+      if (!integ) { logger.warn({ pnid: v.metadata?.phone_number_id, waba: entry.id }, 'WhatsApp webhook for an unknown phone number / account'); continue; }
       const orgId = String(integ.organizationId);
-      for (const m of v.messages ?? []) { await handleInbound(orgId, m, v.contacts ?? []); handled++; }
+      for (const m of v.messages ?? []) {
+        try { await handleInbound(orgId, m, v.contacts ?? []); handled++; } catch (err) {
+          await logIntegration(orgId, 'whatsapp', 'webhook.error', false, `Could not save an incoming ${m.type ?? ''} message: ${(err as Error).message}`);
+          await touchWebhookState(orgId, { lastErrorAt: new Date(), lastError: (err as Error).message });
+          throw err; // retried by the queue; duplicates are skipped by message id
+        }
+      }
       for (const s of v.statuses ?? []) { await handleStatus(orgId, s); handled++; }
       for (const e of v.errors ?? []) await logIntegration(orgId, 'whatsapp', 'webhook.error', false, e.message ?? e.title, e);
     }

@@ -1,7 +1,8 @@
 import type { Job } from 'bullmq';
 import type { QueueName } from './queues';
 
-export type Processor<T = any> = (job: Job<T>) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
+/** `token` is the worker's lock token: needed to move the running job (e.g. job.moveToDelayed). */
+export type Processor<T = any> = (job: Job<T>, token?: string) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const registry = new Map<QueueName, Map<string, Processor>>();
 
 /** Modules register job processors here; the worker process dispatches by queue + job name. */

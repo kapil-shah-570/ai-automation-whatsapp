@@ -31,6 +31,8 @@ const messageSchema = new Schema(
     workflowRunId: { type: Schema.Types.ObjectId },
     idempotencyKey: String,
     ai: { confidence: Number, intent: String, sources: [String], draft: Boolean },
+    /** Inbound message the AI could not answer confidently: shown in red in the inbox (never sent to the customer). */
+    needsHuman: { reason: String, at: Date },
     sentAt: Date,
     deliveredAt: Date,
     readAt: Date,
@@ -38,10 +40,11 @@ const messageSchema = new Schema(
   },
   { timestamps: true },
 );
-messageSchema.index({ organizationId: 1, conversationId: 1, createdAt: -1 });
+messageSchema.index({ organizationId: 1, conversationId: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ providerMessageId: 1 }, { unique: true, partialFilterExpression: { providerMessageId: { $type: 'string' } } });
 messageSchema.index({ organizationId: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } });
 messageSchema.index({ organizationId: 1, channel: 1, direction: 1, createdAt: -1 });
 messageSchema.index({ organizationId: 1, customerId: 1, direction: 1, source: 1, createdAt: -1 });
 messageSchema.index({ organizationId: 1, campaignId: 1, status: 1 });
+messageSchema.index({ organizationId: 1, sentBy: 1, createdAt: -1 }, { partialFilterExpression: { sentBy: { $exists: true } } });
 export const MessageModel = model('Message', messageSchema);

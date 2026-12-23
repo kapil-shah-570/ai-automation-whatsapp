@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { ConfirmDialog, PageLoader } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
@@ -19,9 +19,10 @@ const SECTIONS: { category: IntegrationCatalogItem['category']; title: string; t
   { category: 'messaging', title: 'WhatsApp', text: 'Receive and answer WhatsApp messages and send campaigns.' },
   { category: 'email', title: 'Send emails', text: 'Choose one. For thousands of emails a day, use Amazon SES or Resend.' },
   { category: 'inbox', title: 'Receive emails', text: 'Let the AI read and answer your support inbox.' },
-  { category: 'ai', title: 'AI', text: 'Needed for automatic replies and content writing.' },
+  { category: 'ai', title: 'AI', text: 'Connect one or more: OpenAI, Google Gemini or Meta AI. Choose which one replies to customers on the AI Auto-Reply page.' },
   { category: 'social', title: 'Social media', text: 'Publish posts to your pages.' },
   { category: 'automation', title: 'Automation (optional)', text: 'Only if you also use n8n. The built-in automation works without it.' },
+  { category: 'leads', title: 'Lead Finder (optional)', text: 'Paid keys for more business results. The free OpenStreetMap search works without them.' },
 ];
 
 export default function IntegrationsPage() {

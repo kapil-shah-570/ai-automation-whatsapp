@@ -60,8 +60,31 @@ describe('AI marketing', () => {
     expect(restored.body.data.currentVersion).toBe(2);
   });
 
-  it('requires approval before use, locks while pending, and turns approved email copy into a draft campaign', async () => {
+  it('WhatsApp and email templates are ready to use as soon as they are generated: no approval', async () => {
     const { token } = await setup();
+    const mail = await request(app).post('/api/v1/marketing/generate').set(auth(token)).send({ type: 'email_campaign', brief: { goal: 'Spring sale' } });
+    expect(mail.body.data).toMatchObject({ status: 'approved', approvedVersion: 1 });
+    const wa = await request(app).post('/api/v1/marketing/generate').set(auth(token)).send({ type: 'whatsapp_message', brief: { goal: 'Menu launch' } });
+    expect(wa.body.data.status).toBe('approved');
+    // Editing or regenerating keeps it ready (the new version becomes the approved one).
+    const edited = await request(app).put(`/api/v1/marketing/${mail.body.data._id}/content`).set(auth(token)).send({ body: '<p>Spring sale: 20% off this week</p>' });
+    expect(edited.body.data).toMatchObject({ status: 'approved', approvedVersion: 2 });
+    const regen = await request(app).post(`/api/v1/marketing/${wa.body.data._id}/regenerate`).set(auth(token)).send({});
+    expect(regen.body.data).toMatchObject({ status: 'approved', approvedVersion: 2 });
+    // Usable right away, and nothing lands in the approvals queue.
+    const seg = await request(app).post('/api/v1/segments').set(auth(token)).send({ name: 'All', rules: { match: 'all', conditions: [{ field: 'leadStatus', operator: 'exists' }] } });
+    const camp = await request(app).post(`/api/v1/marketing/${mail.body.data._id}/to-campaign`).set(auth(token)).send({ audience: { type: 'segment', segmentId: seg.body.data._id } });
+    expect(camp.status).toBe(201);
+    expect((await request(app).get('/api/v1/approvals?type=marketing_content').set(auth(token))).body.data).toHaveLength(0);
+    // Public content (social posts) still follows its own approval rule.
+    const post = await request(app).post('/api/v1/marketing/generate').set(auth(token)).send({ type: 'social_post', brief: { goal: 'x' } });
+    expect(post.body.data.status).toBe('draft');
+    expect((await request(app).post(`/api/v1/marketing/${post.body.data._id}/submit`).set(auth(token))).body.data.approvalRequired).toBe(true);
+  });
+
+  it('with template approval turned on: requires approval before use, locks while pending, and turns approved email copy into a draft campaign', async () => {
+    const { token } = await setup();
+    await request(app).patch('/api/v1/organizations/current').set(auth(token)).send({ settings: { approvals: { messageTemplates: true } } }).expect(200);
     const g = await request(app).post('/api/v1/marketing/generate').set(auth(token)).send({ type: 'email_campaign', brief: { goal: 'Spring sale' } });
     const id = g.body.data._id;
     const seg = await request(app).post('/api/v1/segments').set(auth(token)).send({ name: 'All', rules: { match: 'all', conditions: [{ field: 'leadStatus', operator: 'exists' }] } });
@@ -84,6 +107,7 @@ describe('AI marketing', () => {
 
   it('rejected content cannot be used; WhatsApp copy cannot become an email campaign', async () => {
     const { token } = await setup();
+    await request(app).patch('/api/v1/organizations/current').set(auth(token)).send({ settings: { approvals: { messageTemplates: true } } }).expect(200);
     const g = await request(app).post('/api/v1/marketing/generate').set(auth(token)).send({ type: 'whatsapp_message', brief: { goal: 'Menu launch' } });
     const id = g.body.data._id;
     await request(app).post(`/api/v1/marketing/${id}/submit`).set(auth(token)).expect(200);

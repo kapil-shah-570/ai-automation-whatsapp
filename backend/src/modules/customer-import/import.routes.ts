@@ -47,7 +47,7 @@ importsRouter.post('/upload', upload.single('file'), h(async (req, res) => {
 }));
 
 const startSchema = z.object({
-  mapping: z.record(z.string(), z.string().refine((t) => t === 'ignore' || IMPORTABLE_FIELDS.includes(t) || /^custom:[A-Za-z0-9_]{1,50}$/.test(t), 'Invalid target field')),
+  mapping: z.record(z.string(), z.string().refine((t) => t === 'ignore' || IMPORTABLE_FIELDS.includes(t) || (/^custom:[A-Za-z0-9_]{1,50}$/.test(t) && !['__proto__', 'constructor', 'prototype'].includes(t.slice(7))), 'Invalid target field')),
   options: z.object({
     duplicateStrategy: z.enum(['skip', 'update']).default('skip'),
     defaultCountry: z.string().length(2).optional(),

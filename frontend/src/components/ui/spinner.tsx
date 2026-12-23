@@ -5,6 +5,3 @@ export const Spinner = ({ className }: { className?: string }) => (
     <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
   </svg>
 );
-export const PageLoader = ({ label = 'Loading…' }: { label?: string }) => (
-  <div className="flex h-48 items-center justify-center gap-3 text-muted"><Spinner />{label}</div>
-);

@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button, Card, EmptyState, ErrorState, PageLoader, Select, Tabs } from '@/components/ui';
-import { Pagination } from '@/components/tables/data-table';
+import { Pagination } from '@/components/tables/pagination';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';

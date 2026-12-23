@@ -14,6 +14,10 @@ const userSchema = new Schema(
     passwordResetTokenHash: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
     lastLoginAt: Date,
+    /** Last time this person used the app (updated at most once a minute). */
+    lastSeenAt: Date,
+    /** Set by an admin "sign out everywhere": access tokens issued before this are rejected. */
+    sessionsRevokedAt: Date,
     phone: String,
     jobTitle: String,
     notificationPreferences: {
@@ -47,6 +51,7 @@ export const publicUser = (u: Record<string, any>) => ({ // eslint-disable-line 
   phone: u.phone,
   jobTitle: u.jobTitle,
   lastLoginAt: u.lastLoginAt,
+  lastSeenAt: u.lastSeenAt,
   notificationPreferences: u.notificationPreferences,
   createdAt: u.createdAt,
 });

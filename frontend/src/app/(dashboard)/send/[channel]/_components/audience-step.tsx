@@ -4,7 +4,8 @@ import { Users } from 'lucide-react';
 import { Field, Input, Select } from '@/components/ui';
 import { api } from '@/lib/api-client';
 import type { Segment } from '@/types/api';
-import type { Who } from '../_lib/send-utils';
+import { FOLLOW_UP_LABELS, type Who } from '../_lib/send-utils';
+import { ContactPicker } from './contact-picker';
 import { ChoiceCard } from './choice-card';
 import { SendStep } from './send-step';
 
@@ -15,18 +16,23 @@ interface Props {
   purpose: 'marketing' | 'service'; setPurpose: (p: 'marketing' | 'service') => void;
   /** The chosen WhatsApp template is a Marketing template, so "Service update" is not allowed. */
   lockMarketing: boolean;
+  picked: Record<string, string>; setPicked: (p: Record<string, string>) => void;
+  /** Set when opened from an earlier send ("send another message"). */
+  followUp?: { name: string; group: string; total: number } | null;
 }
 
 /** Step 1: who receives it, and whether it is a promotion or a service update. */
-export function AudienceStep({ who, setWho, tag, setTag, segmentId, setSegmentId, purpose, setPurpose, lockMarketing }: Props) {
+export function AudienceStep({ who, setWho, tag, setTag, segmentId, setSegmentId, purpose, setPurpose, lockMarketing, picked, setPicked, followUp }: Props) {
   const segments = useQuery({ queryKey: ['segments', 'all'], queryFn: () => api.list<Segment>('/segments?limit=100'), enabled: who === 'segment' });
   return (
     <SendStep n={1} title="Who should receive it?" icon={<Users className="h-5 w-5" />}>
-      <div className="grid gap-2 sm:grid-cols-3">
-        {([['all', 'All contacts'], ['tag', 'Contacts with a tag'], ['segment', 'A saved group']] as [Who, string][]).map(([k, l]) => (
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {([['all', 'All contacts'], ['tag', 'Contacts with a tag'], ['segment', 'A saved group'], ['pick', 'Pick people']] as [Who, string][]).map(([k, l]) => (
           <ChoiceCard key={k} active={who === k} onClick={() => setWho(k)}>{l}</ChoiceCard>
         ))}
+        {followUp && <ChoiceCard active={who === 'campaign'} onClick={() => setWho('campaign')} sub={`${followUp.total} ${FOLLOW_UP_LABELS[followUp.group] ?? 'people'}`}>From “{followUp.name}”</ChoiceCard>}
       </div>
+      {who === 'pick' && <ContactPicker selected={picked} onChange={setPicked} />}
       {who === 'tag' && <Field label="Tag" hint="Exactly as it appears on the contact, e.g. vip"><Input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="vip" /></Field>}
       {who === 'segment' && (
         <Field label="Group"><Select value={segmentId} onChange={(e) => setSegmentId(e.target.value)}>
@@ -34,8 +40,8 @@ export function AudienceStep({ who, setWho, tag, setTag, segmentId, setSegmentId
         </Select></Field>
       )}
       <div className="grid gap-2 sm:grid-cols-2">
-        <ChoiceCard active={purpose === 'marketing'} onClick={() => setPurpose('marketing')} sub="Offers, news, promotions. Only goes to people who agreed to receive marketing.">Promotion</ChoiceCard>
-        <ChoiceCard active={purpose === 'service'} onClick={() => !lockMarketing && setPurpose('service')} sub={lockMarketing ? 'Not available: the chosen WhatsApp template is a Marketing template.' : 'Order, account or appointment updates for existing customers.'}>Service update</ChoiceCard>
+        <ChoiceCard active={purpose === 'marketing'} onClick={() => setPurpose('marketing')} sub="Offers, news, promotions. Only goes to people marked as agreed to receive them.">Promotion</ChoiceCard>
+        <ChoiceCard active={purpose === 'service'} onClick={() => !lockMarketing && setPurpose('service')} sub={lockMarketing ? 'Not with this template: it is a Marketing template. Pick an "Updates" template in step 2 to send a service update.' : 'Order, booking, account or appointment updates. Goes to every contact with a number who did not unsubscribe.'}>Service update</ChoiceCard>
       </div>
     </SendStep>
   );

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { DataTable } from '@/components/tables/data-table';
 import { RuleBuilder } from '@/components/shared/rule-builder';
-import { StatusBadge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/ui/status-badge';
 import type { RuleSet } from '@/types/api';
 
 describe('DataTable', () => {

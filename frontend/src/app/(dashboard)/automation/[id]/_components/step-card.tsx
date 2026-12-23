@@ -1,29 +1,12 @@
 'use client';
 import { ArrowDown, ArrowUp, GitBranch, Trash2 } from 'lucide-react';
-import { Badge, Button, Card, Checkbox, Field, Input, Select } from '@/components/ui';
+import { Badge, Button, Card, Checkbox, Field, Input } from '@/components/ui';
 import { RuleBuilder } from '@/components/shared/rule-builder';
 import type { WfConditions, WfStep } from '@/types/api';
 import { ConfigFields } from './config-fields';
+import { TargetSelect } from './target-select';
+import { STOP } from '../_lib/step-targets';
 import { CONTEXT_FIELDS, STEP_FIELDS, STEP_LABELS } from '@/components/automation/workflow-meta';
-
-const NEXT = '__next';
-const END = '__end';
-const STOP = '__stop';
-/** undefined ↔ "continue to the next step in the list", null ↔ "end", id ↔ jump. */
-const toSel = (v: string | null | undefined, undefinedValue = NEXT) => (v === undefined ? undefinedValue : v === null ? END : v);
-const fromSel = (s: string, undefinedValue = NEXT): string | null | undefined => (s === undefinedValue ? undefined : s === END ? null : s);
-
-const TargetSelect = ({ label, value, steps, self, onChange, undefinedLabel = 'Next step in the list', undefinedValue = NEXT, hint }: {
-  label: string; value: string | null | undefined; steps: WfStep[]; self: string; onChange: (v: string | null | undefined) => void; undefinedLabel?: string; undefinedValue?: string; hint?: string;
-}) => (
-  <Field label={label} hint={hint}>
-    <Select value={toSel(value, undefinedValue)} onChange={(e) => onChange(fromSel(e.target.value, undefinedValue))}>
-      <option value={undefinedValue}>{undefinedLabel}</option>
-      <option value={END}>End the workflow</option>
-      {steps.filter((s) => s.id !== self).map((s) => <option key={s.id} value={s.id}>Go to: {s.name || s.id}</option>)}
-    </Select>
-  </Field>
-);
 
 export const StepCard = ({ step, index, steps, onChange, onRemove, onMove, readOnly, issues }: {
   step: WfStep; index: number; steps: WfStep[]; onChange: (s: WfStep) => void; onRemove: () => void; onMove: (dir: -1 | 1) => void; readOnly?: boolean; issues: string[];

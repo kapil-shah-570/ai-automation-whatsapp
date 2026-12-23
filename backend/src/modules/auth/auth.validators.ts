@@ -1,5 +1,17 @@
 import { z } from 'zod';
 import { isValidTimezone } from '../../common/utils/timezone';
+import { normalizePhone } from '../../common/utils/phone';
+import { env } from '../../config/env';
+
+/**
+ * Reads a signup phone number the way people type it: "+977 98…" as is, a local "98…" with the chosen country
+ * (or the platform default), and "977 98…" (country code typed without "+").
+ */
+export const signupPhone = (raw: string, country?: string) => {
+  const digits = raw.replace(/\D/g, '');
+  return normalizePhone(raw, country || env.DEFAULT_PHONE_COUNTRY)
+    ?? (!raw.trim().startsWith('+') && digits.length >= 11 ? normalizePhone(`+${digits}`) : null);
+};
 
 export const passwordSchema = z
   .string()
@@ -13,10 +25,23 @@ export const registerSchema = z.object({
   organizationName: z.string().trim().min(2).max(160),
   fullName: z.string().trim().min(2).max(120),
   email: z.email().transform((e) => e.toLowerCase()),
+  /** Mobile number; "+977 98…" or local digits with the country below. Stored in international (E.164) form. */
+  phone: z.string().trim().min(5, 'Enter your mobile number').max(30),
+  /** Two-letter country used for a number typed without "+" (from the browser). */
+  country: z.string().regex(/^[A-Za-z]{2}$/).optional().catch(undefined),
   password: passwordSchema,
+  confirmPassword: z.string().max(128),
   /** Browser timezone, so quiet hours and schedules use the owner's local time. */
   timezone: z.string().max(60).refine(isValidTimezone).optional().catch(undefined),
-});
+}).superRefine((d, ctx) => {
+  if (d.password !== d.confirmPassword) ctx.addIssue({ code: 'custom', path: ['confirmPassword'], message: 'Passwords do not match' });
+  if (!signupPhone(d.phone, d.country)) ctx.addIssue({ code: 'custom', path: ['phone'], message: 'Enter a valid mobile number for the selected country, e.g. 98XXXXXXXX for Nepal' });
+}).transform(({ confirmPassword: _c, country, ...d }) => ({ ...d, phone: signupPhone(d.phone, country)! }));
+export type RegisterInput = z.infer<typeof registerSchema>;
+/** The 6-digit code from the signup email. */
+const signupToken = z.string().min(32).max(128);
+export const verifySignupSchema = z.object({ signupToken, code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from the email') });
+export const resendSignupSchema = z.object({ signupToken });
 export const loginSchema = z.object({ email: z.email().transform((e) => e.toLowerCase()), password: z.string().min(1).max(128) });
 export const forgotSchema = z.object({ email: z.email().transform((e) => e.toLowerCase()) });
 export const resetSchema = z.object({ token: z.string().min(32).max(128), password: passwordSchema });

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api, errorMessage } from '@/lib/api-client';
-import { PageLoader } from '@/components/ui/spinner';
+import { PageLoader } from '@/components/ui/page-loader';
 
 export function VerifyEmail() {
   const token = useSearchParams().get('token') ?? '';

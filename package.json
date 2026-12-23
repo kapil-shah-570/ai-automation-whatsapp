@@ -3,13 +3,14 @@
   "private": true,
   "description": "Root convenience scripts. frontend/ and backend/ are independent apps with their own dependencies.",
   "scripts": {
-    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "install:all": "npm --prefix backend install && npm --prefix frontend install && npm --prefix admin install",
     "dev:backend": "npm --prefix backend run dev",
     "dev:worker": "npm --prefix backend run dev:worker",
     "dev:frontend": "npm --prefix frontend run dev",
-    "build": "npm --prefix backend run build && npm --prefix frontend run build",
-    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
-    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
+    "dev:admin": "npm --prefix admin run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build && npm --prefix admin run build",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck && npm --prefix admin run typecheck",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint && npm --prefix admin run lint",
     "test": "npm --prefix backend test && npm --prefix frontend test",
     "services:up": "docker compose up -d mongo redis",
     "services:down": "docker compose down"

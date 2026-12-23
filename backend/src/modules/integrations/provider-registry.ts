@@ -20,7 +20,7 @@ export interface ProviderPreset {
 export interface ProviderDefinition {
   provider: Provider;
   label: string;
-  category: 'ai' | 'messaging' | 'email' | 'inbox' | 'social' | 'automation';
+  category: 'ai' | 'messaging' | 'email' | 'inbox' | 'social' | 'automation' | 'leads';
   description: string;
   /** Short tag shown on the card, e.g. "Easiest" or "Best for bulk". */
   badge?: string;

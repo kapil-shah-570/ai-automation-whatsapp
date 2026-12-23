@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button, Card, PageLoader, ErrorState } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { PLATFORM_LABEL } from '@/components/social/composer';
 import { api } from '@/lib/api-client';
 import { cn } from '@/lib/utils';

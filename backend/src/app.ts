@@ -12,12 +12,13 @@ import { requestId } from './middleware/request-id';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { rateLimit } from './middleware/rate-limit';
 import { apiRouter } from './routes';
+import { whatsappWebhookRouter } from './modules/webhooks/whatsapp.webhook';
 import { redis } from './database/redis';
 import { openApiSpec } from './config/openapi';
 
 export const createApp = () => {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', env.TRUST_PROXY);
   app.disable('x-powered-by');
 
   app.use(requestId);
@@ -46,7 +47,13 @@ export const createApp = () => {
   app.get('/api/docs.json', (_req, res) => res.json(openApiSpec));
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
-  app.use('/api/v1', rateLimit({ windowSec: 60, max: 600, prefix: 'api' }), apiRouter);
+  // Provider webhooks and public hooks have their own per-route limiters (and nginx limits);
+  // the per-IP API limit must not throttle e.g. a burst of WhatsApp delivery statuses from Meta.
+  const apiLimiter = rateLimit({ windowSec: 60, max: 600, prefix: 'api' });
+  const ownLimiter = /^\/(webhooks|hooks|public)\//;
+  app.use('/api/v1', (req, res, next) => (ownLimiter.test(req.path) ? next() : apiLimiter(req, res, next)), apiRouter);
+  // Short WhatsApp webhook address (same handler as /api/v1/webhooks/whatsapp, which keeps working).
+  app.use('/api/webhooks/whatsapp', whatsappWebhookRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

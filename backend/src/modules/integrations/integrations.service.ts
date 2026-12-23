@@ -44,7 +44,8 @@ const toPublic = (doc: Record<string, any>, creds?: Record<string, unknown>) => 
   const masked = creds ? Object.fromEntries(Object.entries(creds).map(([k, v]) => [k, typeof v === 'string' ? maskSecret(v) : '••••'])) : {};
   return {
     id: String(doc._id), provider: doc.provider, accountKey: doc.accountKey, label: doc.label ?? def?.label, status: doc.status,
-    config: doc.config, maskedCredentials: masked, scopes: doc.scopes, tokenExpiresAt: doc.tokenExpiresAt,
+    // The WhatsApp verify token is shown masked; Settings → WhatsApp reveals it to admins on request.
+    config: doc.config?.verifyToken ? { ...doc.config, verifyToken: maskSecret(doc.config.verifyToken) } : doc.config, maskedCredentials: masked, scopes: doc.scopes, tokenExpiresAt: doc.tokenExpiresAt,
     lastTestedAt: doc.lastTestedAt, lastError: doc.lastError, updatedAt: doc.updatedAt,
   };
 };

@@ -4,11 +4,13 @@ import { registerImportJobs } from '../modules/customer-import/import.jobs';
 import { registerWhatsAppJobs, scheduleWhatsAppJobs } from '../modules/whatsapp/whatsapp.jobs';
 import { registerEmailJobs, scheduleEmailJobs } from '../modules/email/email.jobs';
 import { registerCampaignJobs, scheduleCampaignJobs } from '../modules/campaigns/campaigns.jobs';
-import { registerAiJobs, registerAiSubscriptions } from '../modules/ai/ai.jobs';
+import { registerAiJobs, registerAiSubscriptions, scheduleAiJobs } from '../modules/ai/ai.jobs';
 import { registerSocialJobs, scheduleSocialJobs } from '../modules/social/social.jobs';
 import { registerAutomationJobs, registerAutomationSubscriptions } from '../modules/automation/automation.jobs';
 import { registerReportJobs, scheduleReportJobs } from '../modules/reports/reports.jobs';
 import { registerInsightJobs, scheduleInsightJobs } from '../modules/social-insights/insights.jobs';
+import { registerLeadFinderJobs } from '../modules/lead-finder/lead-finder.jobs';
+import { registerAdminJobs, scheduleAdminJobs } from '../modules/admin/admin.jobs';
 
 let registered = false;
 /**
@@ -33,6 +35,8 @@ export const registerAllJobs = async (opts: { schedulers?: boolean } = {}) => {
     registerAutomationSubscriptions();
     registerReportJobs();
     registerInsightJobs();
+    registerLeadFinderJobs();
+    registerAdminJobs();
   }
   if (opts.schedulers) {
     await scheduleCrmJobs();
@@ -42,5 +46,7 @@ export const registerAllJobs = async (opts: { schedulers?: boolean } = {}) => {
     await scheduleSocialJobs();
     await scheduleReportJobs();
     await scheduleInsightJobs();
+    await scheduleAdminJobs();
+    await scheduleAiJobs();
   }
 };

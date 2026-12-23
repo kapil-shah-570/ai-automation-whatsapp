@@ -1,3 +1,5 @@
+import { composeEmail, composeWhatsApp, type EmailSource } from '../messaging/compose.service';
+import { ActivityModel } from '../customers/activity.model';
 import { Types } from 'mongoose';
 import { CampaignModel, type CampaignStatus } from './campaign.model';
 import { CustomerModel } from '../customers/customer.model';
@@ -6,9 +8,9 @@ import { resolveSegmentRules } from '../customers/customers.service';
 import type { RuleSet } from '../customer-segments/segment-rules';
 import { MessageModel } from '../conversations/message.model';
 import { OrganizationModel } from '../organizations/organization.model';
-import { EmailTemplateModel } from '../email/email-template.model';
-import { queueEmail } from '../email/email.service';
-import { checkCampaignTemplate, queueWhatsAppMessage } from '../whatsapp/whatsapp.service';
+import { EmailTemplateModel } from '../email/templates/email-template.model';
+import { BULK_PRIORITY, queueEmail } from '../email/sending/email.service';
+import { checkCampaignTemplate, queueWhatsAppMessage, WA_BULK_PRIORITY } from '../whatsapp/whatsapp.service';
 import { approvalRequired, cancelApprovalsFor, registerApprovalHandler, requestApproval } from '../approvals/approvals.service';
 import { enqueue, getQueue, QUEUES } from '../../queue/queues';
 import { BadRequest, Conflict, NotFound } from '../../common/errors';
@@ -20,6 +22,7 @@ import { logger } from '../../common/logger';
 import { cacheGetOrSet } from '../../database/redis';
 import { getIntegration } from '../integrations/integrations.service';
 import { waClient, type WaConfig, type WaCredentials } from '../whatsapp/whatsapp.client';
+import { contactsUsed, dailyContactLimit } from '../whatsapp/wa-limits';
 
 const EDITABLE: CampaignStatus[] = ['draft', 'changes_requested', 'rejected'];
 
@@ -43,12 +46,36 @@ const reachableFilter = (channel: 'whatsapp' | 'email') => ({
 export const estimateAudience = async (orgId: string, channel: 'whatsapp' | 'email', audience: Parameters<typeof audienceFilter>[1]) => {
   const base = await audienceFilter(orgId, audience);
   const addr = reachableFilter(channel);
-  const [total, reachable, optedIn] = await Promise.all([
+  // WhatsApp only: who messaged in the last 24 hours (instant templates reach only them).
+  const inWindow = { lastInboundAt: { $gte: new Date(Date.now() - 24 * 3600_000) } };
+  const [total, reachable, optedIn, reachableInWindow, optedInInWindow] = await Promise.all([
     CustomerModel.countDocuments(base),
     CustomerModel.countDocuments({ ...base, ...addr }),
     CustomerModel.countDocuments({ ...base, ...addr, [`consent.${channel}.status`]: 'opted_in' }),
+    channel === 'whatsapp' ? CustomerModel.countDocuments({ ...base, ...addr, ...inWindow }) : 0,
+    channel === 'whatsapp' ? CustomerModel.countDocuments({ ...base, ...addr, ...inWindow, [`consent.${channel}.status`]: 'opted_in' }) : 0,
   ]);
-  return { total, reachable, optedIn };
+  if (channel !== 'whatsapp') return { total, reachable, optedIn };
+  // How many new people the number may message per rolling 24 hours (Meta's messaging limit), for the "takes N days" hint.
+  const integ = await getIntegration<WaCredentials, WaConfig & { dailyLimit?: unknown }>(orgId, 'whatsapp').catch(() => null);
+  const limits = integ ? await dailyContactLimit(orgId, integ.config) : { tier: null, limit: null };
+  const dailyLimit = limits.limit === null ? null : { tier: limits.tier, perDay: limits.limit, usedLast24h: await contactsUsed(orgId) };
+  return { total, reachable, optedIn, reachableInWindow, optedInInWindow, dailyLimit };
+};
+
+/**
+ * Records that the selected contacts agreed to promotions on a channel, for a sender who has that consent
+ * (collected in the shop, on a form, by phone...). Never touches people who unsubscribed or have no address.
+ */
+export const markAudienceOptedIn = async (orgId: string, actorId: string, channel: 'whatsapp' | 'email', audience: Parameters<typeof audienceFilter>[1], note?: string) => {
+  const filter = { ...(await audienceFilter(orgId, audience)), ...reachableFilter(channel), [`consent.${channel}.status`]: { $nin: ['opted_in', 'opted_out'] } };
+  const ids = (await CustomerModel.find(filter).select('_id').limit(50_000).lean()).map((c) => c._id);
+  if (!ids.length) return { updated: 0 };
+  const now = new Date();
+  const text = note?.trim() || 'Marked as agreed to promotions on the Send page';
+  const r = await CustomerModel.updateMany({ _id: { $in: ids }, organizationId: orgId }, { [`consent.${channel}`]: { status: 'opted_in', source: 'bulk_confirmation', note: text, updatedAt: now } });
+  await ActivityModel.insertMany(ids.map((customerId) => ({ organizationId: orgId, customerId, type: 'consent_changed', title: `${channel} consent: opted in`, body: text, actorId, metadata: { source: 'bulk_confirmation' } })));
+  return { updated: r.modifiedCount };
 };
 
 export const listCampaigns = async (orgId: string, q: { page: number; limit: number; status?: string; channel?: string; search?: string }) => {
@@ -66,11 +93,18 @@ export const getCampaign = async (orgId: string, id: string) => {
   return c;
 };
 
-const validateContent = async (orgId: string, channel: string, content: { whatsapp?: unknown; email?: { subject?: string; html?: string; templateId?: string } }) => {
+const validateContent = async (orgId: string, channel: string, content: { whatsapp?: unknown; email?: { subject?: string; html?: string; text?: string; templateId?: string } & Partial<EmailSource> }, purpose?: string) => {
   if (channel === 'whatsapp' && !content.whatsapp) throw BadRequest('WhatsApp content is required');
+  const wa = content.whatsapp as { type?: string; text?: string; format?: string } | undefined;
+  if (channel === 'whatsapp' && wa?.type === 'text' && wa.format === 'rich' && wa.text) {
+    const { message } = composeWhatsApp(wa.text);
+    if (message.type === 'text' && message.text.length > 4096) throw BadRequest('WhatsApp messages can have at most 4,096 characters. Please shorten it.');
+  }
   if (channel === 'email') {
     const e = content.email;
     if (!e) throw BadRequest('Email content is required');
+    // Written in the editor: the designed HTML and plain text are made here (the formatted text is kept for editing later).
+    if (e.source?.trim()) Object.assign(e, await composeEmail(orgId, e as EmailSource, { marketing: purpose !== 'service' }));
     if (e.templateId) {
       const t = await EmailTemplateModel.findOne({ _id: e.templateId, organizationId: orgId }).lean();
       if (!t) throw NotFound('Email template');
@@ -82,7 +116,7 @@ const validateContent = async (orgId: string, channel: string, content: { whatsa
 };
 
 export const createCampaign = async (orgId: string, actorId: string, input: Record<string, unknown> & { channel: 'whatsapp' | 'email'; content: never; audience: never }) => {
-  await validateContent(orgId, input.channel, input.content);
+  await validateContent(orgId, input.channel, input.content, input.purpose as string | undefined);
   const est = await estimateAudience(orgId, input.channel, input.audience);
   const c = await new CampaignModel({ ...input, organizationId: orgId, createdBy: actorId, status: 'draft', audienceSize: est.reachable }).save();
   return c.toObject();
@@ -93,19 +127,45 @@ export const updateCampaign = async (orgId: string, id: string, input: Record<st
   if (!c) throw NotFound('Campaign');
   if (!EDITABLE.includes(c.status as CampaignStatus)) throw Conflict(`Campaign cannot be edited while ${c.status}`);
   c.set(input);
-  await validateContent(orgId, c.channel, c.content as never);
+  await validateContent(orgId, c.channel, c.content as never, c.purpose ?? undefined);
   const est = await estimateAudience(orgId, c.channel as 'whatsapp' | 'email', c.audience as never);
   c.set({ audienceSize: est.reachable, status: 'draft' });
   await c.save();
   return c.toObject();
 };
 
-export const deleteCampaign = async (orgId: string, id: string) => {
+/**
+ * Deletes a send in any state. One still going (scheduled, running, paused, waiting for approval) is stopped first,
+ * so nothing more goes out. withMessages also removes its messages from contacts' chat history and the reports;
+ * otherwise they stay there, no longer linked to the deleted send.
+ */
+export const deleteCampaign = async (orgId: string, id: string, opts: { withMessages?: boolean } = {}) => {
   const c = await CampaignModel.findOne({ _id: id, organizationId: orgId });
   if (!c) throw NotFound('Campaign');
-  if (!['draft', 'rejected', 'changes_requested', 'cancelled'].includes(c.status)) throw Conflict('Only draft, rejected or cancelled campaigns can be deleted');
+  if (['pending_approval', 'scheduled', 'running', 'paused'].includes(c.status)) {
+    c.set({ status: 'cancelled' });
+    await c.save(); // the dispatcher checks the status and stops
+  }
+  await MessageModel.updateMany({ organizationId: orgId, campaignId: c._id, status: 'queued' }, { status: 'cancelled', $push: { statusHistory: { status: 'cancelled', at: new Date() } } });
   await cancelApprovalsFor('campaign', id);
+  const messages = opts.withMessages
+    ? (await MessageModel.deleteMany({ organizationId: orgId, campaignId: c._id })).deletedCount
+    : (await MessageModel.updateMany({ organizationId: orgId, campaignId: c._id }, { $unset: { campaignId: 1 } })).modifiedCount;
   await c.deleteOne();
+  return { deleted: true, messagesDeleted: opts.withMessages ? messages : 0 };
+};
+
+/** Deletes many sends: the ones picked, or every one matching a channel / purpose / status. */
+export const deleteCampaigns = async (orgId: string, q: { ids?: string[]; channel?: string; purpose?: string; status?: string; withMessages?: boolean }) => {
+  const filter: Record<string, unknown> = { organizationId: orgId };
+  if (q.ids?.length) filter._id = { $in: q.ids };
+  if (q.channel) filter.channel = q.channel;
+  if (q.purpose) filter.purpose = q.purpose;
+  if (q.status) filter.status = q.status;
+  const ids = (await CampaignModel.find(filter).select('_id').limit(2000).lean()).map((c) => String(c._id));
+  let messagesDeleted = 0;
+  for (const id of ids) messagesDeleted += (await deleteCampaign(orgId, id, { withMessages: q.withMessages })).messagesDeleted;
+  return { deleted: ids.length, messagesDeleted };
 };
 
 /** Moves an approved campaign to scheduled and enqueues the dispatch job (immediately or at scheduledAt). */
@@ -130,8 +190,16 @@ export const launchCampaign = async (orgId: string, id: string, actorId: string,
   if (est.reachable === 0) throw BadRequest('No reachable customers in this audience');
   if (c.purpose === 'marketing' && est.optedIn === 0) throw BadRequest('Nobody in this audience has agreed to receive promotions. Mark contacts as opted in, or send a Service update instead.');
   const waContent = c.content?.whatsapp as { type?: string } | undefined;
-  if (c.channel === 'whatsapp' && waContent?.type === 'template') await checkCampaignTemplate(orgId, waContent as never, c.purpose as 'marketing' | 'service');
-  c.audienceSize = c.purpose === 'marketing' ? est.optedIn : est.reachable;
+  let needsWindow = waContent?.type === 'text';
+  if (c.channel === 'whatsapp' && waContent?.type === 'template') needsWindow = (await checkCampaignTemplate(orgId, waContent as never, c.purpose as 'marketing' | 'service')).source === 'instant';
+  // Written messages and instant templates reach only people who wrote in the last 24 hours (WhatsApp's rule).
+  if (c.channel === 'whatsapp' && needsWindow && (c.purpose === 'marketing' ? est.optedInInWindow : est.reachableInWindow) === 0) {
+    throw BadRequest('Nobody here messaged you in the last 24 hours, and WhatsApp only delivers written messages and instant templates to them. Use a template approved by WhatsApp to reach everyone.');
+  }
+  c.audienceSize = c.channel === 'whatsapp' && needsWindow
+    ? (c.purpose === 'marketing' ? est.optedInInWindow : est.reachableInWindow) ?? 0
+    : c.purpose === 'marketing' ? est.optedIn : est.reachable;
+  c.launchedBy = new Types.ObjectId(actorId);
   const needs = await approvalRequired(orgId, c.channel === 'email' ? 'bulkEmail' : 'bulkWhatsapp');
   if (needs) {
     const a = await requestApproval({
@@ -223,10 +291,19 @@ export const quietHoursDelay = (now: Date, timezone: string, start?: number | nu
 };
 
 const BATCH = 200;
-/** Dispatch job: fans out one idempotent message per eligible customer, spread by throttle. Safe to re-run. */
-export const dispatchCampaign = async (data: { organizationId: string; campaignId: string }) => {
+/** Recipients handled per dispatch job; the rest continue in a follow-up job so one job never runs into its timeout. */
+export const DISPATCH_CHUNK = 1000;
+export interface DispatchCursor { lastId: string; index: number; startedAt: number }
+/**
+ * Dispatch job: fans out one idempotent message per eligible customer, spread by throttle. Safe to re-run.
+ * Large audiences are processed in chunks: each job handles DISPATCH_CHUNK recipients, then enqueues a continuation
+ * carrying the cursor, so throttle spacing stays continuous across chunks.
+ */
+export const dispatchCampaign = async (data: { organizationId: string; campaignId: string; cursor?: DispatchCursor }) => {
   const c = await CampaignModel.findOne({ _id: data.campaignId, organizationId: data.organizationId });
   if (!c || !['scheduled', 'running'].includes(c.status)) return { skipped: c?.status ?? 'missing' };
+  if (data.cursor && c.status !== 'running') return { skipped: c.status };
+  if (!data.cursor) {
   const org = await OrganizationModel.findById(data.organizationId).select('settings').lean();
   if (c.respectQuietHours) {
     const s = org?.settings as { timezone?: string; messaging?: { quietHoursStart?: number; quietHoursEnd?: number } } | undefined;
@@ -242,20 +319,28 @@ export const dispatchCampaign = async (data: { organizationId: string; campaignI
   c.set({ status: 'running', launchedAt: c.launchedAt ?? new Date(), deferredUntil: undefined });
   await c.save();
   await publishRealtime(data.organizationId, 'campaign.status', { id: data.campaignId, status: 'running' });
+  }
 
   const filter = { ...(await audienceFilter(data.organizationId, c.audience as never)), ...reachableFilter(c.channel as 'whatsapp' | 'email') };
   const spacing = Math.ceil(60_000 / (c.throttlePerMinute ?? 60));
-  let index = 0;
-  let lastId: Types.ObjectId | undefined;
+  let index = data.cursor?.index ?? 0;
+  let lastId: Types.ObjectId | undefined = data.cursor ? new Types.ObjectId(data.cursor.lastId) : undefined;
+  const startedAt = data.cursor?.startedAt ?? Date.now();
+  const chunkEnd = index + DISPATCH_CHUNK;
   const email = c.content?.email;
   for (;;) {
     const fresh = await CampaignModel.findById(c._id).select('status').lean();
     if (fresh?.status !== 'running') return { stopped: fresh?.status, processed: index };
-    const batch = await CustomerModel.find(lastId ? { ...filter, _id: { $gt: lastId } } : filter).sort({ _id: 1 }).limit(BATCH).select('_id').lean();
+    if (index >= chunkEnd && lastId) {
+      const cursor: DispatchCursor = { lastId: String(lastId), index, startedAt };
+      await enqueue(QUEUES.campaigns, 'dispatch', { organizationId: data.organizationId, campaignId: data.campaignId, cursor }, { idempotencyKey: `camp-dispatch-${c._id}-${startedAt}-c${index}` });
+      return { processed: index, continued: true };
+    }
+    const batch = await CustomerModel.find(lastId ? { ...filter, _id: { $gt: lastId } } : filter).sort({ _id: 1 }).limit(Math.min(BATCH, chunkEnd - index)).select('_id').lean();
     if (!batch.length) break;
     for (const cust of batch) {
       const customerId = String(cust._id);
-      const common = { organizationId: data.organizationId, customerId, source: 'campaign' as const, purpose: c.purpose as 'marketing' | 'service', campaignId: String(c._id), idempotencyKey: `camp-${c._id}-${customerId}-${c.channel}`, delayMs: index * spacing };
+      const common = { organizationId: data.organizationId, customerId, source: 'campaign' as const, purpose: c.purpose as 'marketing' | 'service', campaignId: String(c._id), idempotencyKey: `camp-${c._id}-${customerId}-${c.channel}`, delayMs: Math.max(0, startedAt + index * spacing - Date.now()) };
       try {
         if (c.channel === 'whatsapp') await queueWhatsAppMessage({ ...common, message: c.content!.whatsapp as never, personalize: true });
         else await queueEmail({ ...common, subject: email!.subject!, html: email!.html!, text: email!.text ?? undefined, provider: email!.provider ?? undefined, accountKey: email!.accountKey ?? undefined });
@@ -298,7 +383,7 @@ export const releaseHeldMessages = async (data: { organizationId: string; campai
       const job = await q.getJob(`${prefix}-${m._id}`);
       const state = job ? await job.getState() : 'missing';
       if (state === 'delayed' || state === 'waiting' || state === 'active' || state === 'prioritized') continue;
-      await enqueue(queueName, 'send', { organizationId: data.organizationId, messageId: String(m._id) }, { idempotencyKey: `${prefix}-${m._id}-r${Date.now()}`, delay: released * spacing });
+      await enqueue(queueName, 'send', { organizationId: data.organizationId, messageId: String(m._id) }, { idempotencyKey: `${prefix}-${m._id}-r${Date.now()}`, delay: released * spacing, priority: c.channel === 'email' ? BULK_PRIORITY : WA_BULK_PRIORITY });
       released++;
     }
     lastId = batch[batch.length - 1]!._id as Types.ObjectId;

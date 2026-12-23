@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Tabs } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { AiStatusBanner } from '@/components/ai/ai-status-banner';
 import { ActivityTab } from './_components/activity-tab';
 import { ChatTab } from './_components/chat-tab';

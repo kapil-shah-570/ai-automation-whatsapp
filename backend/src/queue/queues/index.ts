@@ -5,6 +5,8 @@ export const QUEUES = {
   imports: 'imports',
   whatsapp: 'whatsapp',
   email: 'email',
+  /** Reading support mailboxes: its own queue so big bulk sends never delay incoming customer emails. */
+  inbox: 'inbox',
   campaigns: 'campaigns',
   ai: 'ai',
   social: 'social',
@@ -18,8 +20,11 @@ export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 /** Per-queue retry/backoff/timeout/concurrency policy. */
 export const QUEUE_POLICIES: Record<QueueName, { attempts: number; backoffMs: number; concurrency: number; timeoutMs: number; limiter?: { max: number; duration: number } }> = {
   imports: { attempts: 2, backoffMs: 10_000, concurrency: 2, timeoutMs: 30 * 60_000 },
-  whatsapp: { attempts: 5, backoffMs: 5_000, concurrency: 10, timeoutMs: 30_000, limiter: { max: 60, duration: 1000 } },
-  email: { attempts: 5, backoffMs: 10_000, concurrency: 10, timeoutMs: 60_000, limiter: { max: 20, duration: 1000 } },
+  // Each number is paced to its own limits (see whatsapp/wa-limits.ts); this is only the platform-wide ceiling.
+  whatsapp: { attempts: 5, backoffMs: 5_000, concurrency: 30, timeoutMs: 30_000, limiter: { max: 200, duration: 1000 } },
+  // Each sender is paced to its own provider's speed (see email/sending/send-rate.ts); this is only the platform-wide ceiling.
+  email: { attempts: 5, backoffMs: 10_000, concurrency: 20, timeoutMs: 60_000, limiter: { max: 50, duration: 1000 } },
+  inbox: { attempts: 1, backoffMs: 5_000, concurrency: 5, timeoutMs: 4 * 60_000 },
   campaigns: { attempts: 3, backoffMs: 15_000, concurrency: 2, timeoutMs: 15 * 60_000 },
   ai: { attempts: 3, backoffMs: 5_000, concurrency: 4, timeoutMs: 10 * 60_000 },
   social: { attempts: 4, backoffMs: 30_000, concurrency: 3, timeoutMs: 120_000 },

@@ -9,8 +9,9 @@ export function PoliciesTab() {
   const s = org.data?.settings;
   if (!s) return <PageLoader />;
   const approvalLabels: Record<keyof OrgSettings['approvals'], string> = {
-    bulkWhatsapp: 'Bulk WhatsApp campaigns', bulkEmail: 'Bulk email campaigns', socialPublish: 'Social media publication',
-    aiPublicContent: 'AI-generated public content', promotionalOffers: 'Promotional offers', sensitiveResponses: 'Sensitive customer responses',
+    bulkWhatsapp: 'Bulk WhatsApp campaigns (off: sent as soon as you press Send)', bulkEmail: 'Bulk email campaigns (off: sent as soon as you press Send)', socialPublish: 'Social media publication',
+    aiPublicContent: 'AI-generated public content (social posts, ads, blog)', promotionalOffers: 'Promotional offers', sensitiveResponses: 'Sensitive customer responses',
+    messageTemplates: 'AI WhatsApp & email templates (off: ready to use as soon as they are generated)',
   };
   return (
     <div className="grid gap-6 lg:grid-cols-2">

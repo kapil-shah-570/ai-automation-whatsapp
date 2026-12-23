@@ -1,4 +1,5 @@
 'use client';
+import { WrittenWhatsAppPreview } from '@/components/compose/previews';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -20,7 +21,7 @@ export function ApprovalDetail({ id, onClose }: { id: string; onClose: () => voi
   const decide = useMutationToast((status: string) => api.post(`/approvals/${id}/decision`, { status, note: note || undefined }), { success: 'Decision recorded', invalidate: [['approvals'], ['approval', id], ['campaigns']], onSuccess: onClose });
   const addComment = useMutationToast(() => api.post(`/approvals/${id}/comments`, { body: comment }), { invalidate: [['approval', id]], onSuccess: () => setComment('') });
   const a = q.data;
-  const snap = a?.snapshot as { channel?: string; estimate?: { total: number; reachable: number; optedIn: number }; content?: { email?: { subject?: string; html?: string }; whatsapp?: { template?: { name: string } } }; scheduledAt?: string } | undefined;
+  const snap = a?.snapshot as { channel?: string; estimate?: { total: number; reachable: number; optedIn: number }; content?: { email?: { subject?: string; html?: string }; whatsapp?: { type?: string; text?: string; template?: { name: string } } }; scheduledAt?: string } | undefined;
   const own = a?.requestedBy?._id === me?.id;
   return (
     <Modal open onClose={onClose} title={a?.title ?? 'Approval'} size="xl" footer={a?.status === 'pending' && can('approvals:decide') ? <>
@@ -36,6 +37,7 @@ export function ApprovalDetail({ id, onClose }: { id: string; onClose: () => voi
           {snap?.estimate && <div className="flex gap-2"><Badge>{formatNumber(snap.estimate.total)} matched</Badge><Badge tone="blue">{formatNumber(snap.estimate.reachable)} reachable</Badge><Badge tone="green">{formatNumber(snap.estimate.optedIn)} opted in</Badge>{snap.scheduledAt && <Badge tone="purple">Scheduled {formatDateTime(snap.scheduledAt)}</Badge>}</div>}
           {snap?.content?.email && <Card><CardHeader title={`Subject: ${snap.content.email.subject ?? ''}`} /><CardBody><iframe title="Email content" sandbox="" className="h-72 w-full rounded border border-default bg-white" srcDoc={snap.content.email.html} /></CardBody></Card>}
           {snap?.content?.whatsapp?.template && <p className="text-sm">WhatsApp template: <b>{snap.content.whatsapp.template.name}</b></p>}
+          {snap?.content?.whatsapp?.type === 'text' && snap.content.whatsapp.text && <WrittenWhatsAppPreview text={snap.content.whatsapp.text} />}
           {!snap?.content && a.snapshot && <pre className="max-h-72 overflow-auto rounded bg-surface-2 p-3 text-xs">{JSON.stringify(a.snapshot, null, 2)}</pre>}
           {a.status === 'pending' && can('approvals:decide') && <Field label="Decision note (sent to the requester)"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
           {own && a.status === 'pending' && <p className="text-xs text-muted">You requested this. You can only approve it yourself if no other approver exists in the organization.</p>}

@@ -27,7 +27,8 @@ const call = async <T>(creds: WaCredentials, path: string, init: RequestInit = {
 };
 
 export type WaOutbound =
-  | { type: 'text'; text: string; previewUrl?: boolean }
+  /** format 'rich': written with the editor's formatting (links, buttons, images): turned into the best WhatsApp message when sent. */
+  | { type: 'text'; text: string; previewUrl?: boolean; format?: 'rich' }
   | { type: 'template'; template: { name: string; language: string; components?: unknown[] } }
   | { type: 'image' | 'document' | 'video' | 'audio'; media: { link: string; caption?: string; filename?: string } }
   | { type: 'interactive'; interactive: Record<string, unknown> };
@@ -74,6 +75,10 @@ export const waClient = {
     if (!res.ok || !res.body) throw new WhatsAppApiError(`Media download failed (${res.status})`, undefined, res.status, res.status >= 500, res.status === 401);
     return res;
   },
-  deleteTemplate: (creds: WaCredentials, cfg: WaConfig, name: string) =>
-    call(creds, `/${cfg.wabaId}/message_templates?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  /** Changes the content of an existing template (Meta reviews it again). */
+  editTemplate: (creds: WaCredentials, templateId: string, body: { category?: string; components: unknown[] }) =>
+    call<{ success: boolean }>(creds, `/${templateId}`, { method: 'POST', body: JSON.stringify(body) }),
+  /** With hsmId only that language is deleted; with the name only, every language of the template. */
+  deleteTemplate: (creds: WaCredentials, cfg: WaConfig, name: string, hsmId?: string) =>
+    call(creds, `/${cfg.wabaId}/message_templates?name=${encodeURIComponent(name)}${hsmId ? `&hsm_id=${encodeURIComponent(hsmId)}` : ''}`, { method: 'DELETE' }),
 };

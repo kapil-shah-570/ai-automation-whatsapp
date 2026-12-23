@@ -5,7 +5,7 @@ import { Plus, Users } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Badge, Button, Card, ConfirmDialog } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';

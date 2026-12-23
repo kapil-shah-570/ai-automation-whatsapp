@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button, Tabs } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { Composer } from '@/components/social/composer';
 import { api } from '@/lib/api-client';
 import { useMutationToast } from '@/hooks/use-mutation-toast';

@@ -19,7 +19,7 @@ const taskBody = z.object({
   assignedTo: oid.nullable().optional(), status: z.enum(['open', 'done', 'cancelled']).optional(),
 });
 tasksRouter.use(authenticate);
-tasksRouter.get('/', authorize('customers:read'), validate({ query: paginationSchema.extend({ status: z.enum(['open', 'done', 'cancelled']).optional(), customerId: oid.optional(), assignedTo: oid.optional(), due: z.enum(['overdue', 'today', 'upcoming']).optional() }) }), h(async (req, res) => {
+tasksRouter.get('/', authorize('customers:read'), validate({ query: paginationSchema.extend({ status: z.enum(['open', 'done', 'cancelled']).optional(), customerId: oid.optional(), assignedTo: z.union([oid, z.literal('none')]).optional(), due: z.enum(['overdue', 'today', 'upcoming']).optional() }) }), h(async (req, res) => {
   const r = await svc.listTasks(req.auth!.orgId, req.vquery);
   ok(res, r.items, r.meta);
 }));

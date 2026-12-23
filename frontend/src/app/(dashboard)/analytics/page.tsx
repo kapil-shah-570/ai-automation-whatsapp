@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PageHeader } from '@/components/shared/page-header';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { StatCard } from '@/components/shared/stat-card';
 import { Card, CardBody, CardHeader, ErrorState, PageLoader, Select } from '@/components/ui';
 import { BreakdownBars, DailyBars, Funnel } from '@/components/analytics/charts';

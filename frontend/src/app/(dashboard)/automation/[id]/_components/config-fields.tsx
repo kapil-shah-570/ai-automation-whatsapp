@@ -1,50 +1,18 @@
 'use client';
-import { useQuery } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
-import { Button, Checkbox, Field, Input, Select, Textarea } from '@/components/ui';
+import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui';
 import { RuleBuilder } from '@/components/shared/rule-builder';
-import { api } from '@/lib/api-client';
 import { titleCase } from '@/lib/utils';
-import type { EmailAccount, RuleSet, Segment, SocialAccount, User, WaTemplate, Workflow } from '@/types/api';
+import type { RuleSet } from '@/types/api';
 import { getPath, setPath, type FieldSpec } from '@/components/automation/workflow-meta';
+import { useStepOptions } from '../_lib/use-step-options';
+import { ListInput } from './list-input';
+import { KvInput } from './kv-input';
 
 type Cfg = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const useOptions = () => ({
-  users: useQuery({ queryKey: ['wf-opt-users'], queryFn: () => api.list<User>('/users?limit=100'), staleTime: 60_000 }),
-  templates: useQuery({ queryKey: ['wf-opt-wa-templates'], queryFn: () => api.get<WaTemplate[]>('/whatsapp/templates?status=APPROVED'), staleTime: 60_000, retry: false }),
-  social: useQuery({ queryKey: ['wf-opt-social'], queryFn: () => api.get<SocialAccount[]>('/social/accounts'), staleTime: 60_000, retry: false }),
-  email: useQuery({ queryKey: ['wf-opt-email'], queryFn: () => api.get<EmailAccount[]>('/email/accounts'), staleTime: 60_000, retry: false }),
-  segments: useQuery({ queryKey: ['wf-opt-segments'], queryFn: () => api.list<Segment>('/segments?limit=100'), staleTime: 60_000 }),
-  workflows: useQuery({ queryKey: ['wf-opt-workflows'], queryFn: () => api.list<Workflow>('/automation/workflows?limit=100'), staleTime: 30_000 }),
-  n8n: useQuery({ queryKey: ['wf-opt-n8n'], queryFn: () => api.get<{ provider: string; accountKey: string; status: string }[]>('/integrations'), staleTime: 60_000, retry: false }),
-});
-
-const ListInput = ({ value, onChange, placeholder }: { value?: string[]; onChange: (v: string[] | undefined) => void; placeholder?: string }) => (
-  <Textarea rows={2} placeholder={placeholder ?? 'One per line or comma-separated'} defaultValue={(value ?? []).join('\n')}
-    onBlur={(e) => { const v = e.target.value.split(/[\n,]/).map((x) => x.trim()).filter(Boolean); onChange(v.length ? v : undefined); }} />
-);
-
-const KvInput = ({ value, onChange }: { value?: Record<string, string>; onChange: (v: Record<string, string> | undefined) => void }) => {
-  const entries = Object.entries(value ?? {});
-  const commit = (list: [string, string][]) => onChange(list.length ? Object.fromEntries(list) : undefined);
-  return (
-    <div className="space-y-2">
-      {entries.map(([k, v], i) => (
-        <div key={i} className="flex gap-2">
-          <Input className="w-40" aria-label="Key" defaultValue={k} onBlur={(e) => commit(entries.map((x, j) => (j === i ? [e.target.value.trim(), x[1]] : x)) as [string, string][])} />
-          <Input aria-label="Value" defaultValue={v} onBlur={(e) => commit(entries.map((x, j) => (j === i ? [x[0], e.target.value] : x)) as [string, string][])} />
-          <Button variant="ghost" size="icon" aria-label="Remove" onClick={() => commit(entries.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></Button>
-        </div>
-      ))}
-      <Button variant="outline" size="sm" onClick={() => commit([...entries, [`field${entries.length + 1}`, '']])}><Plus className="h-4 w-4" /> Add field</Button>
-    </div>
-  );
-};
-
 /** Renders a config object from a field spec list. Text inputs commit on blur to keep typing smooth. */
 export const ConfigFields = ({ specs, value, onChange, disabled }: { specs: FieldSpec[]; value: Cfg; onChange: (v: Cfg) => void; disabled?: boolean }) => {
-  const o = useOptions();
+  const o = useStepOptions();
   const set = (key: string, v: unknown) => onChange(setPath(value, key, v));
   return (
     <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-2">

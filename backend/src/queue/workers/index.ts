@@ -21,10 +21,10 @@ export const startWorkers = (only?: QueueName[]) => {
     const policy = QUEUE_POLICIES[name];
     const worker = new Worker(
       name,
-      async (job: Job) => {
+      async (job: Job, token?: string) => {
         const fn = getProcessor(name, job.name);
         if (!fn) throw new Error(`No processor registered for ${name}/${job.name}`);
-        return withTimeout(fn(job), policy.timeoutMs, `${name}/${job.name}`);
+        return withTimeout(fn(job, token), policy.timeoutMs, `${name}/${job.name}`);
       },
       { connection: createBullConnection(), concurrency: policy.concurrency, limiter: policy.limiter },
     );

@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/shared/page-header';
 import { SearchInput } from '@/components/shared/search-input';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, Select, StatusBadge } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { CustomerForm } from './customer-form';
 import { ConsentBadge } from './consent-badge';
 import { CustomFieldsModal } from './custom-fields-modal';

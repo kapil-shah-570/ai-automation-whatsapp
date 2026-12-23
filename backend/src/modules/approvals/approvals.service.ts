@@ -24,10 +24,25 @@ const LINKS: Record<ApprovalType, (id: string) => string> = {
 };
 
 /** Which org policy flags require approval for which action. */
-export const approvalRequired = async (orgId: string, key: 'bulkWhatsapp' | 'bulkEmail' | 'socialPublish' | 'aiPublicContent' | 'promotionalOffers' | 'sensitiveResponses') => {
+export type ApprovalPolicy = 'bulkWhatsapp' | 'bulkEmail' | 'socialPublish' | 'aiPublicContent' | 'promotionalOffers' | 'sensitiveResponses' | 'messageTemplates';
+/** Policies that are off unless an admin turns them on. Everything else defaults to "approval required". */
+const POLICY_DEFAULTS: Partial<Record<ApprovalPolicy, boolean>> = { messageTemplates: false, bulkWhatsapp: false, bulkEmail: false };
+
+/**
+ * One time, for organizations made before bulk sends stopped needing approval: turn that approval off.
+ * Runs at start-up; an admin who turns it back on later keeps their choice (the version marks it done).
+ */
+export const moveToNoBulkApproval = async () => {
+  const r = await OrganizationModel.updateMany(
+    { 'settings.approvals.defaultsVersion': { $ne: 2 } },
+    { $set: { 'settings.approvals.bulkWhatsapp': false, 'settings.approvals.bulkEmail': false, 'settings.approvals.defaultsVersion': 2 } },
+  );
+  return r.modifiedCount;
+};
+export const approvalRequired = async (orgId: string, key: ApprovalPolicy) => {
   const org = await OrganizationModel.findById(orgId).select('settings.approvals').lean();
   const v = (org?.settings?.approvals as Record<string, boolean> | undefined)?.[key];
-  return v ?? true; // default safe: require approval
+  return v ?? POLICY_DEFAULTS[key] ?? true; // default safe: require approval
 };
 
 export const requestApproval = async (input: { organizationId: string; type: ApprovalType; resourceId: string; title: string; summary?: string; snapshot?: unknown; requestedBy?: string }) => {

@@ -1,3 +1,4 @@
+import { CustomerModel } from '../customers/customer.model';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -136,7 +137,9 @@ const getPath = (obj: unknown, path: string) => path.split('.').reduce<unknown>(
 const RESERVED = new Set(['fullName', 'name', 'email', 'phone', 'consent', 'consent_email', 'consent_whatsapp']);
 
 export const hooksRouter = Router();
-hooksRouter.post('/:hookKey', rateLimit({ windowSec: 60, max: 120, prefix: 'wf-hook', key: (req) => String(req.params.hookKey) }), h(async (req, res) => {
+// Per form, and per sender address too: one visitor cannot flood an organization's contacts with fake entries.
+hooksRouter.post('/:hookKey', rateLimit({ windowSec: 60, max: 120, prefix: 'wf-hook', key: (req) => String(req.params.hookKey) }),
+  rateLimit({ windowSec: 600, max: 30, prefix: 'wf-hook-ip', key: (req) => `${req.ip}:${String(req.params.hookKey)}` }), h(async (req, res) => {
   const key = String(req.params.hookKey);
   if (!/^[\w-]{10,64}$/.test(key)) throw NotFound('Hook');
   const wf = await WorkflowModel.findOne({ hookKey: key, status: 'active', triggerType: { $in: ['form.submitted', 'webhook.received'] } }).select('+hookSecret organizationId triggerType publishedVersion versions').lean();
@@ -169,8 +172,12 @@ hooksRouter.post('/:hookKey', rateLimit({ windowSec: 60, max: 120, prefix: 'wf-h
   const existing = await findDuplicate(orgId, phone, email);
   const customerId = existing ? String(existing._id) : String((await createCustomer(orgId, undefined, { fullName: name, email, phone, source: 'web_form' }))._id);
   const consent = (body.consent && typeof body.consent === 'object' ? body.consent : {}) as Record<string, unknown>;
-  if (truthy(consent.email ?? body.consent_email) && email) await setConsent(orgId, undefined, customerId, 'email', 'opted_in', 'web_form', 'Opted in via web form');
-  if (truthy(consent.whatsapp ?? body.consent_whatsapp) && phone) await setConsent(orgId, undefined, customerId, 'whatsapp', 'opted_in', 'web_form', 'Opted in via web form');
+  // A public form proves nothing about who filled it in: it may opt people in, but never undo an opt-out
+  // (unsubscribe link, STOP, spam complaint). Those people opt in again themselves, e.g. by replying START.
+  const current = existing ? await CustomerModel.findById(customerId).select('consent').lean() : null;
+  const optedOut = (ch: 'email' | 'whatsapp') => (current?.consent as Record<string, { status?: string }> | undefined)?.[ch]?.status === 'opted_out';
+  if (truthy(consent.email ?? body.consent_email) && email && !optedOut('email')) await setConsent(orgId, undefined, customerId, 'email', 'opted_in', 'web_form', 'Opted in via web form');
+  if (truthy(consent.whatsapp ?? body.consent_whatsapp) && phone && !optedOut('whatsapp')) await setConsent(orgId, undefined, customerId, 'whatsapp', 'opted_in', 'web_form', 'Opted in via web form');
   const fields = Object.fromEntries(Object.entries(body).filter(([k, v]) => !RESERVED.has(k) && /^[\w.-]{1,60}$/.test(k) && (typeof v !== 'object' || v === null)).slice(0, 50).map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 2000) : v]));
   bus.emit('form.submitted', { organizationId: orgId, formKey: key, data: { fields, email, phone, name, newCustomer: !existing }, customerId, eventId });
   res.status(202).json({ success: true, data: { accepted: true } });

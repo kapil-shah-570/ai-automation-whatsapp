@@ -23,8 +23,8 @@ export function GenerateModal({ onClose, onCreated }: { onClose: () => void; onC
         {f('tone', 'Tone (optional)', 'Overrides the brand voice')}
         {f('language', 'Language')}
         {(type === 'offer' || type === 'email_campaign' || type === 'whatsapp_message' || type === 'ad_copy') && f('offer', 'Offer details', 'e.g. 20% off, valid until 31 March')}
-        {f('keywords', 'Keywords', 'Comma-separated')}
-        <div className="sm:col-span-2">{f('extra', 'Anything else', 'Must-include facts, things to avoid…', true)}</div>
+        {f('keywords', type === 'blog_post' ? 'SEO keywords' : 'Keywords', type === 'blog_post' ? 'Main keyword first, e.g. hotel in pokhara, lakeside rooms' : 'Comma-separated')}
+        <div className="sm:col-span-2">{f('extra', 'Anything else', 'Must-include facts, links to use (https://…), image or banner links, things to avoid…', true)}</div>
       </div>
     </Modal>
   );

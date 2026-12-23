@@ -20,4 +20,5 @@ const activitySchema = new Schema(
   { timestamps: { createdAt: true, updatedAt: false } },
 );
 activitySchema.index({ organizationId: 1, customerId: 1, createdAt: -1 });
+activitySchema.index({ organizationId: 1, actorId: 1, createdAt: -1 }, { partialFilterExpression: { actorId: { $exists: true } } });
 export const ActivityModel = model('Activity', activitySchema);

@@ -9,7 +9,7 @@ export const systemMailConfigured = () => Boolean(env.SMTP_HOST);
  * Platform-level transactional email (password reset, invites, notifications).
  * Organization marketing email uses the email module providers instead.
  */
-export const sendSystemEmail = async (to: string, subject: string, html: string, text?: string): Promise<{ delivered: boolean; messageId?: string }> => {
+export const sendSystemEmail = async (to: string, subject: string, html: string, text?: string): Promise<{ delivered: boolean; messageId?: string; error?: string }> => {
   if (!systemMailConfigured()) {
     if (!isProd) logger.warn({ to, subject, text: text ?? html }, 'SMTP not configured: system email NOT sent (content logged for development)');
     else logger.error({ to, subject }, 'SMTP not configured: system email NOT sent');
@@ -19,6 +19,15 @@ export const sendSystemEmail = async (to: string, subject: string, html: string,
     host: env.SMTP_HOST, port: env.SMTP_PORT, secure: env.SMTP_SECURE,
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
-  const info = await transporter.sendMail({ from: env.SYSTEM_EMAIL_FROM, to, subject, html, text });
-  return { delivered: true, messageId: info.messageId };
+  try {
+    const info = await transporter.sendMail({ from: env.SYSTEM_EMAIL_FROM, to, subject, html, text });
+    return { delivered: true, messageId: info.messageId };
+  } catch (err) {
+    // A wrong SMTP password or a mail server outage must not crash signup, password reset or invitations.
+    const error = err instanceof Error ? err.message : String(err);
+    const hint = /\b535\b|auth/i.test(error) ? ' (check SMTP_USER / SMTP_PASS in the backend .env)' : '';
+    logger.error({ to, subject, err: error }, `System email could not be sent${hint}`);
+    if (!isProd) logger.warn({ to, subject, text: text ?? html }, 'System email content (development only)');
+    return { delivered: false, error };
+  }
 };

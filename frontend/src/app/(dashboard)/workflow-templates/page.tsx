@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { Badge, Button, Card, CardBody, ErrorState, PageLoader } from '@/components/ui';
 import { STEP_LABELS, TRIGGER_LABELS } from '@/components/automation/workflow-meta';
 import { useMutationToast } from '@/hooks/use-mutation-toast';

@@ -1,19 +1,23 @@
 'use client';
 import { Mail } from 'lucide-react';
-import { Button, Field, Input, Textarea } from '@/components/ui';
+import { EmailComposer } from '@/components/compose/email-composer';
+import type { EmailDraft } from '@/components/compose/compose-api';
+import { SenderPicker, type EmailSender } from '@/components/email/sender/sender-picker';
 import { SendStep } from './send-step';
 
-interface Props { n: number; subject: string; setSubject: (s: string) => void; body: string; setBody: (fn: (b: string) => string) => void }
+interface Props {
+  n: number; email: EmailDraft; setEmail: (d: EmailDraft) => void; purpose: 'marketing' | 'service';
+  sender: EmailSender; setSender: (s: EmailSender) => void;
+  onRendered: (r: { html: string; text: string }) => void;
+}
 
-/** Email message: subject + plain text (turned into a clean email automatically). */
-export function EmailMessage({ n, subject, setSubject, body, setBody }: Props) {
+/** Email message: start from a design or template, write with formatting, and see the live preview. */
+export function EmailMessage({ n, email, setEmail, sender, setSender, purpose, onRendered }: Props) {
   return (
     <SendStep n={n} title="Your email" icon={<Mail className="h-5 w-5" />}>
-      <Field label="Subject" required><Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Our new winter collection is here" maxLength={300} /></Field>
-      <Field label="Message" required hint="Write normally; leave an empty line between paragraphs. {{customer.firstName|there}} becomes each person's first name. An unsubscribe link is added automatically to promotions.">
-        <Textarea rows={10} value={body} onChange={(e) => setBody(() => e.target.value)} />
-      </Field>
-      <Button size="sm" variant="outline" onClick={() => setBody((b) => `${b}{{customer.firstName|there}}`)}>Insert first name</Button>
+      <SenderPicker value={sender} onChange={setSender} />
+      <EmailComposer value={email} onChange={setEmail} purpose={purpose} onRendered={onRendered} startFrom="designs+templates" />
+      <p className="text-xs text-muted">{purpose === 'marketing' ? 'An Unsubscribe link is added automatically to promotions.' : 'Service emails are sent without an Unsubscribe link.'}</p>
     </SendStep>
   );
 }

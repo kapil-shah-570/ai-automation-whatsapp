@@ -1,7 +1,8 @@
 import { Types } from 'mongoose';
 import { KnowledgeChunkModel, KnowledgeDocumentModel } from './knowledge.model';
 import { chunkText, extractText, fetchUrlText, type KbFileKind } from './extract';
-import { cosine, embed } from '../ai/ai.client';
+import { AiProviderError, cosine, embed, tryResolveAiConfig } from '../ai/ai.client';
+import { tokens as wordTokens } from '../trained-answers/match';
 import { enqueue, QUEUES } from '../../queue/queues';
 import { NotFound, Unprocessable } from '../../common/errors';
 import { escapeRegex, pageMeta, toSkip } from '../../common/utils/pagination';
@@ -69,13 +70,30 @@ export const ingestDocument = async (data: { organizationId: string; documentId:
     if (text.length < 20) throw Unprocessable('No readable text found in this source');
     if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS);
     const chunks = chunkText(text);
-    const { vectors, model } = await embed(data.organizationId, chunks.map((c) => `${doc.title}\n\n${c}`));
+    // Without an AI that can make "meaning" vectors (e.g. only Meta AI is connected) the text is still stored and searched by words.
+    const ecfg = await tryResolveAiConfig(data.organizationId, 'embed');
+    let learned: { vectors: number[][]; model: string } = { vectors: [], model: WORDS_ONLY };
+    let aiProblem: string | undefined;
+    if (ecfg) {
+      try {
+        learned = await embed(data.organizationId, chunks.map((c) => `${doc.title}\n\n${c}`), ecfg);
+      } catch (err) {
+        // The AI is out of credits, its key was rejected or it is down: keep the source, searchable by words.
+        if (!(err instanceof AiProviderError)) throw err;
+        aiProblem = err.message;
+      }
+    }
+    const { vectors, model } = learned;
     const docsToInsert = chunks.map((t, i) => ({ _id: new Types.ObjectId(), organizationId: doc.organizationId, documentId: doc._id, index: i, text: t, embedding: vectors[i], enabled: doc.enabled }));
     const inserted = await KnowledgeChunkModel.insertMany(docsToInsert, { ordered: true });
     await KnowledgeChunkModel.deleteMany({ documentId: doc._id, _id: { $nin: inserted.map((c) => c._id) } });
     doc.set({ status: 'ready', chunkCount: chunks.length, charCount: text.length, embeddingModel: model, processedAt: new Date() });
     await doc.save();
-    return { chunks: chunks.length };
+    if (aiProblem) {
+      logger.warn({ documentId: data.documentId, aiProblem }, 'Knowledge saved for word search only: the AI could not read it');
+      await notify({ organizationId: data.organizationId, category: 'system', title: `Saved "${doc.title}" for word search only`, body: `${aiProblem} The source is saved and the auto-reply can already use it by matching words. Once the AI works again, press "Re-learn now" on the AI setup page to search it by meaning too.`, link: '/ai-setup', severity: 'warning', permission: 'knowledge:manage' });
+    }
+    return { chunks: chunks.length, wordsOnly: model === WORDS_ONLY };
   } catch (err) {
     const message = (err as Error).message;
     doc.set({ status: 'failed', error: message.slice(0, 500) });
@@ -88,16 +106,38 @@ export const ingestDocument = async (data: { organizationId: string; documentId:
   }
 };
 
+/** embeddingModel of sources stored without vectors (searched by words only). */
+export const WORDS_ONLY = 'none';
+
+/**
+ * Share of the question's important words found in a text, on the same scale as "meaning" scores
+ * (all words ≈ 0.8, two of three ≈ 0.62, one of three ≈ 0.43, none = 0), so confidence works the same for both.
+ */
+export const wordCoverage = (query: string, text: string) => {
+  const q = wordTokens(query);
+  if (!q.length) return 0;
+  const t = new Set(wordTokens(text));
+  const share = q.filter((w) => t.has(w)).length / q.length;
+  return share ? 0.25 + share * 0.55 : 0;
+};
+
 export interface RetrievedChunk { chunkId: string; documentId: string; title: string; text: string; score: number }
 
-/** Semantic search over enabled chunks: Atlas $vectorSearch when configured, otherwise in-app cosine similarity. */
+/**
+ * Search over enabled chunks: by meaning (Atlas $vectorSearch when configured, else in-app cosine) when an embedding AI is
+ * available, and by words for chunks stored without vectors, from another model, or when the embedding AI is down.
+ */
 export const searchKnowledge = async (orgId: string, query: string, k = 5, minScore = 0.25): Promise<{ results: RetrievedChunk[]; tokens: number }> => {
   const total = await KnowledgeChunkModel.countDocuments({ organizationId: orgId, enabled: true });
   if (!total) return { results: [], tokens: 0 };
-  const { vectors, tokens } = await embed(orgId, [query]);
-  const qv = vectors[0]!;
+  let qv: number[] | null = null;
+  let tokens = 0;
+  const ecfg = await tryResolveAiConfig(orgId, 'embed');
+  if (ecfg) {
+    try { const e = await embed(orgId, [query], ecfg); qv = e.vectors[0] ?? null; tokens = e.tokens; } catch (err) { logger.warn({ err, orgId }, 'Knowledge search: embedding failed, searching by words'); }
+  }
   let scored: { _id: Types.ObjectId; documentId: Types.ObjectId; text: string; score: number }[];
-  if (env.KB_VECTOR_INDEX) {
+  if (env.KB_VECTOR_INDEX && qv) {
     scored = await KnowledgeChunkModel.aggregate([
       { $vectorSearch: { index: env.KB_VECTOR_INDEX, path: 'embedding', queryVector: qv, numCandidates: k * 20, limit: k, filter: { organizationId: new Types.ObjectId(orgId), enabled: true } } },
       { $project: { documentId: 1, text: 1, score: { $meta: 'vectorSearchScore' } } },
@@ -106,8 +146,8 @@ export const searchKnowledge = async (orgId: string, query: string, k = 5, minSc
     const heap: typeof scored = [];
     const cursor = KnowledgeChunkModel.find({ organizationId: orgId, enabled: true }).select('+embedding documentId text').lean().cursor({ batchSize: 500 });
     for await (const c of cursor) {
-      if (!c.embedding?.length) continue;
-      const score = cosine(qv, c.embedding as number[]);
+      const v = c.embedding as number[] | undefined;
+      const score = qv && v?.length === qv.length ? cosine(qv, v) : wordCoverage(query, c.text);
       if (heap.length < k) heap.push({ _id: c._id, documentId: c.documentId, text: c.text, score });
       else if (score > heap[heap.length - 1]!.score) heap[heap.length - 1] = { _id: c._id, documentId: c.documentId, text: c.text, score };
       heap.sort((a, b) => b.score - a.score);
@@ -117,4 +157,21 @@ export const searchKnowledge = async (orgId: string, query: string, k = 5, minSc
   const filtered = scored.filter((s) => s.score >= minScore);
   const titles = new Map((await KnowledgeDocumentModel.find({ _id: { $in: filtered.map((s) => s.documentId) } }).select('title').lean()).map((d) => [String(d._id), d.title]));
   return { results: filtered.map((s) => ({ chunkId: String(s._id), documentId: String(s.documentId), title: titles.get(String(s.documentId)) ?? 'Document', text: s.text, score: Math.round(s.score * 1000) / 1000 })), tokens };
+};
+
+/** Ready sources learned with a different "meaning" model than the one in use now (e.g. after switching OpenAI → Gemini). */
+export const staleKnowledge = async (orgId: string) => {
+  const ecfg = await tryResolveAiConfig(orgId, 'embed');
+  if (!ecfg) return { model: WORDS_ONLY, stale: 0 };
+  const stale = await KnowledgeDocumentModel.countDocuments({ organizationId: orgId, status: 'ready', embeddingModel: { $ne: ecfg.embeddingModel } });
+  return { model: ecfg.embeddingModel, stale };
+};
+
+/** Re-learns every source made with an older model, so search by meaning works for all of them. */
+export const relearnKnowledge = async (orgId: string) => {
+  const ecfg = await tryResolveAiConfig(orgId, 'embed');
+  if (!ecfg) return { queued: 0 };
+  const docs = await KnowledgeDocumentModel.find({ organizationId: orgId, status: 'ready', embeddingModel: { $ne: ecfg.embeddingModel } }).select('_id').limit(500).lean();
+  for (const d of docs) await reprocessDocument(orgId, String(d._id));
+  return { queued: docs.length };
 };

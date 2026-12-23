@@ -7,8 +7,8 @@ import { app, registerOrg, auth, uniq } from './helpers';
 /** Test doubles: the mailbox's SMTP sender and IMAP client only (no real mail server here). */
 const sentMail: { to: string; from: string; subject: string; text?: string; headers?: Record<string, string> }[] = [];
 let fakeInbox: { uidValidity: number; messages: { uid: number; raw: string }[] } = { uidValidity: 1, messages: [] };
-vi.mock('../src/modules/email/mailbox.provider', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('../src/modules/email/mailbox.provider')>();
+vi.mock('../src/modules/email/providers/mailbox/mailbox.provider', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../src/modules/email/providers/mailbox/mailbox.provider')>();
   return {
     ...orig,
     mailboxSend: vi.fn(async (_c: unknown, _cfg: unknown, m: { to: string; from: string; subject: string; text?: string; headers?: Record<string, string> }) => {
@@ -34,7 +34,8 @@ import { encryptJson } from '../src/common/utils/crypto';
 import { MessageModel } from '../src/modules/conversations/message.model';
 import { ConversationModel } from '../src/modules/conversations/conversation.model';
 import { CustomerModel } from '../src/modules/customers/customer.model';
-import { automatedReason, processInboundEmail, pollMailbox, stripQuotedReply, MailboxStateModel } from '../src/modules/email/email-inbound';
+import { AiInteractionModel } from '../src/modules/ai/ai-interaction.model';
+import { automatedReason, processInboundEmail, pollMailbox, stripQuotedReply, MailboxStateModel } from '../src/modules/email/receiving/email-inbound';
 
 const realFetch = globalThis.fetch;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -178,6 +179,21 @@ describe('support mailbox auto-reply', () => {
     expect(sentMail.filter((m) => m.to === email)).toHaveLength(2);
   }, 30000);
 
+  it('answers a long email too (the AI log keeps a shortened copy instead of failing)', async () => {
+    const { orgId, accountKey } = await setup();
+    const email = `long${uniq()}@customer.dev`;
+    const filler = Array.from({ length: 160 }, (_, i) => `Line ${i + 1}: some details about our group trip, rooms and dinner plans for the family.`).join('\n');
+    const body = `Hi, what are your opening hours?\n\n${filler}`;
+    expect(body.length).toBeGreaterThan(9000);
+    await processInboundEmail(orgId, accountKey, 'support@test.dev', await simpleParser(raw({ from: email, subject: 'Big group visit', body })));
+    await waitFor(async () => sentMail.some((m) => m.to === email));
+    expect(sentMail.find((m) => m.to === email)!.text).toContain('Monday to Friday');
+    const customer = await CustomerModel.findOne({ organizationId: orgId, email }).lean();
+    const log = await AiInteractionModel.findOne({ organizationId: orgId, customerId: customer!._id }).lean();
+    expect(log?.action).toBe('auto_sent');
+    expect(log!.input!.length).toBeLessThanOrEqual(8000);
+  }, 30000);
+
   it('polls IMAP: first run only sets a baseline, later runs process new mail once', async () => {
     const { orgId, accountKey } = await setup({ emailAutoReplyEnabled: false });
     const old = `old${uniq()}@customer.dev`;
@@ -189,7 +205,9 @@ describe('support mailbox auto-reply', () => {
     fakeInbox.messages.push({ uid: 3, raw: raw({ from: fresh, subject: 'New', body: 'new question' }) }, { uid: 4, raw: raw({ from: `no-reply@${uniq()}.dev`, subject: 'Receipt', body: 'x' }) });
     expect(await pollMailbox(orgId, accountKey)).toMatchObject({ received: 1, ignored: 1 });
     expect(await CustomerModel.exists({ organizationId: orgId, email: fresh })).toBeTruthy();
-    expect((await MailboxStateModel.findOne({ organizationId: orgId, accountKey }).lean())?.lastUid).toBe(4);
+    const state = await MailboxStateModel.findOne({ organizationId: orgId, accountKey }).lean({ flattenMaps: true });
+    expect(state?.lastUid).toBe(4);
+    expect((state?.skippedBy as Record<string, number> | undefined)?.system_sender).toBe(1); // why it was skipped is kept
     expect(await pollMailbox(orgId, accountKey)).toMatchObject({ received: 0, ignored: 0 });
 
     // Mailbox recreated on the server (UIDVALIDITY changed): re-baseline instead of re-processing.

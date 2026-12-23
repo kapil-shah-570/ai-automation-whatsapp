@@ -1,10 +1,7 @@
 'use client';
-import { Copy } from 'lucide-react';
-import { Badge, Button, Card, CardBody, CardHeader, Field, Input, StatusBadge } from '@/components/ui';
-import { toast } from '@/stores/toast-store';
+import { Badge, Card, CardBody, CardHeader, StatusBadge } from '@/components/ui';
 import type { WaStatus } from '../_lib/utils';
-
-const copy = (v: string) => { navigator.clipboard.writeText(v); toast.success('Copied'); };
+import { WebhookConfigCard } from '@/components/whatsapp/webhook-config-card';
 
 export function SetupTab({ s }: { s: WaStatus }) {
   return (
@@ -22,14 +19,7 @@ export function SetupTab({ s }: { s: WaStatus }) {
           </> : <p className="text-muted">Not configured.</p>}
         </CardBody>
       </Card>
-      <Card>
-        <CardHeader title="Webhook configuration" description="In your Meta app → WhatsApp → Configuration, set these and subscribe to the “messages” field." />
-        <CardBody className="space-y-4">
-          <Field label="Callback URL"><div className="flex gap-2"><Input readOnly value={s.webhook.url} /><Button variant="outline" size="icon" onClick={() => copy(s.webhook.url)} aria-label="Copy URL"><Copy className="h-4 w-4" /></Button></div></Field>
-          <Field label="Verify token"><div className="flex gap-2"><Input readOnly value={s.webhook.verifyToken ?? 'Connect WhatsApp first'} /><Button variant="outline" size="icon" disabled={!s.webhook.verifyToken} onClick={() => copy(s.webhook.verifyToken!)} aria-label="Copy token"><Copy className="h-4 w-4" /></Button></div></Field>
-          <p className="text-xs text-muted">Incoming webhooks are verified with the X-Hub-Signature-256 HMAC using your app secret {s.webhook.platformSecretConfigured ? '(platform secret configured)' : '(set it on the integration)'}. Unsigned requests are rejected. The callback URL must be publicly reachable over HTTPS.</p>
-        </CardBody>
-      </Card>
+      <WebhookConfigCard />
       <Card className="lg:col-span-2">
         <CardHeader title="Messaging policy enforced by the platform" />
         <CardBody>

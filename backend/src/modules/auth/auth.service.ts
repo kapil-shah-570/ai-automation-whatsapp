@@ -1,18 +1,20 @@
 import bcrypt from 'bcryptjs';
-import { randomUUID } from 'node:crypto';
+import crypto, { randomUUID } from 'node:crypto';
 import type { Types } from 'mongoose';
-import { env } from '../../config/env';
+import { env, isProd } from '../../config/env';
 import { OrganizationModel } from '../organizations/organization.model';
 import { UserModel, publicUser } from '../users/user.model';
 import { InvitationModel } from '../users/invitation.model';
 import { RefreshTokenModel } from './refresh-token.model';
 import { signAccessToken } from '../../middleware/auth';
-import { randomToken, sha256 } from '../../common/utils/crypto';
-import { BadRequest, Conflict, Forbidden, Unauthorized } from '../../common/errors';
+import { randomToken, sha256, timingSafeEqualStr } from '../../common/utils/crypto';
+import { AppError, BadRequest, Conflict, Forbidden, Unauthorized } from '../../common/errors';
 import { sendSystemEmail } from '../../common/mailer/system-mailer';
 import { recordAudit } from '../audit-logs/audit-logs.service';
 import { ROLE_PERMISSIONS, type Role } from '../permissions/permissions';
 import { withOptionalTransaction } from '../../database/mongo';
+import { PendingSignupModel } from './pending-signup.model';
+import type { RegisterInput } from './auth.validators';
 
 const BCRYPT_ROUNDS = 12;
 interface ClientInfo { ip?: string; userAgent?: string }
@@ -37,28 +39,132 @@ const sendVerification = async (user: { _id: unknown; email: string; fullName: s
   await sendSystemEmail(user.email, 'Verify your email', `<p>Hi ${user.fullName},</p><p>Please verify your email: <a href="${link}">${link}</a></p>`, `Verify your email: ${link}`);
 };
 
-export const register = async (input: { organizationName: string; fullName: string; email: string; password: string; timezone?: string }, client: ClientInfo) => {
+type NewAccount = { organizationName: string; fullName: string; email: string; passwordHash: string; phone?: string; timezone?: string; emailVerified?: boolean };
+
+const assertSignupOpen = async (email: string) => {
   if (!env.MULTI_TENANT && (await OrganizationModel.estimatedDocumentCount()) > 0) {
     throw Forbidden('Public registration is closed. Ask an administrator for an invitation.');
   }
-  if (await UserModel.exists({ email: input.email })) throw Conflict('An account with this email already exists');
-  const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
-  const isFirstEver = (await UserModel.estimatedDocumentCount()) === 0;
+  if (await UserModel.exists({ email })) throw Conflict('An account with this email already exists');
+};
 
+/** Creates the organization and its first admin. */
+const createAccount = async (input: NewAccount, client: ClientInfo) => {
+  await assertSignupOpen(input.email);
+  const isFirstEver = (await UserModel.estimatedDocumentCount()) === 0;
   const { org, user } = await withOptionalTransaction(async (session) => {
     let slug = slugify(input.organizationName);
     if (await OrganizationModel.exists({ slug })) slug = `${slug}-${randomToken(3)}`;
     const [org] = await OrganizationModel.create([{ name: input.organizationName, slug, ...(input.timezone ? { settings: { timezone: input.timezone } } : {}) }], { session });
     const [user] = await UserModel.create(
-      [{ organizationId: org._id, email: input.email, fullName: input.fullName, passwordHash, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
+      [{ organizationId: org._id, email: input.email, fullName: input.fullName, phone: input.phone, passwordHash: input.passwordHash, emailVerified: !!input.emailVerified, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
       { session },
     );
     return { org, user };
   });
-
-  await sendVerification(user);
+  if (!input.emailVerified) await sendVerification(user);
   await recordAudit({ orgId: String(org._id), actorId: String(user._id), actorEmail: user.email, action: 'auth.register', resourceType: 'organization', resourceId: String(org._id), ip: client.ip });
   return { user: publicUser(user.toObject()), ...(await issueTokens(user, client)) };
+};
+
+/** Direct account creation (server-side setup such as the .env admin). Public signup goes through the email code below. */
+export const register = async (input: { organizationName: string; fullName: string; email: string; password: string; timezone?: string; phone?: string }, client: ClientInfo) => {
+  await assertSignupOpen(input.email);
+  const { password, ...rest } = input;
+  return createAccount({ ...rest, passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) }, client);
+};
+
+// ---------- Public signup with an email code ----------
+export const SIGNUP_CODE_TTL_MS = 10 * 60_000;
+export const SIGNUP_RESEND_WAIT_MS = 60_000;
+const SIGNUP_MAX_ATTEMPTS = 5;
+const SIGNUP_MAX_SENDS = 5;
+const SIGNUP_TTL_MS = 60 * 60_000;
+
+/** Codes are stored as a keyed hash, never in clear. */
+export const signupCodeHash = (email: string, code: string) => crypto.createHmac('sha256', env.JWT_ACCESS_SECRET).update(`signup:${email}:${code}`).digest('hex');
+const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+
+const sendSignupCode = async (to: { email: string; fullName: string; organizationName: string }, code: string) => {
+  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1f2937">
+<p>Hi ${esc(to.fullName)},</p>
+<p>Use this code to finish creating <b>${esc(to.organizationName)}</b>:</p>
+<p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:24px 0;color:#1d4ed8">${code}</p>
+<p>The code is valid for 10 minutes. Never share it with anyone.</p>
+<p style="color:#6b7280;font-size:13px">If you did not try to sign up, you can ignore this email: no account is created without this code.</p>
+</div>`;
+  const text = `Hi ${to.fullName},\n\nYour verification code for creating ${to.organizationName} is: ${code}\n\nIt is valid for 10 minutes. Never share it with anyone.\nIf you did not try to sign up, ignore this email: no account is created without this code.`;
+  const r = await sendSystemEmail(to.email, `${code} is your verification code`, html, text);
+  if (!r.delivered && isProd) throw new AppError(503, 'EMAIL_UNAVAILABLE', 'We could not send the verification email right now. Please try again in a few minutes.');
+};
+
+/**
+ * Step 1: checks the details and emails a 6-digit code. Nothing is created yet. Returns a signup token that only
+ * this browser holds: the code alone is not enough to finish, so someone who restarts a signup with another
+ * person's email cannot complete it, and the owner of the inbox cannot be tricked into confirming it.
+ */
+export const startSignup = async (input: RegisterInput, client: ClientInfo) => {
+  await assertSignupOpen(input.email);
+  const now = Date.now();
+  const existing = await PendingSignupModel.findOne({ email: input.email });
+  if (existing && existing.expiresAt.getTime() > now) {
+    const wait = existing.lastSentAt.getTime() + SIGNUP_RESEND_WAIT_MS - now;
+    if (wait > 0) throw new AppError(429, 'SIGNUP_WAIT', `A code was just sent to this email. Please wait ${Math.ceil(wait / 1000)} seconds before trying again.`, { retryAfterSec: Math.ceil(wait / 1000) });
+    if (existing.sends >= SIGNUP_MAX_SENDS) throw new AppError(429, 'SIGNUP_LIMIT', 'Too many codes were sent to this email. Please try again in an hour.');
+  }
+  const code = newCode();
+  const token = randomToken(32);
+  const fresh = !existing || existing.expiresAt.getTime() <= now;
+  await PendingSignupModel.findOneAndUpdate({ email: input.email }, {
+    $set: {
+      organizationName: input.organizationName, fullName: input.fullName, phone: input.phone, timezone: input.timezone,
+      passwordHash: await bcrypt.hash(input.password, BCRYPT_ROUNDS), tokenHash: sha256(token), codeHash: signupCodeHash(input.email, code),
+      codeExpiresAt: new Date(now + SIGNUP_CODE_TTL_MS), attempts: 0, lastSentAt: new Date(now), ip: client.ip,
+      ...(fresh ? { sends: 1, expiresAt: new Date(now + SIGNUP_TTL_MS) } : {}),
+    },
+    ...(fresh ? {} : { $inc: { sends: 1 } }),
+  }, { upsert: true });
+  await sendSignupCode(input, code);
+  return { signupToken: token, email: input.email, codeExpiresAt: new Date(now + SIGNUP_CODE_TTL_MS), resendAfterSec: SIGNUP_RESEND_WAIT_MS / 1000 };
+};
+
+const pendingFor = async (signupToken: string) => {
+  const p = await PendingSignupModel.findOne({ tokenHash: sha256(signupToken) }).lean();
+  if (!p || p.expiresAt.getTime() <= Date.now()) throw BadRequest('This signup has expired. Please fill in the form again.');
+  return p as typeof p & { tokenHash: string };
+};
+
+/** Step 2: the code from the email. Correct code → the organization and account are created, email already verified. */
+export const verifySignup = async (input: { signupToken: string; code: string }, client: ClientInfo) => {
+  const p = await pendingFor(input.signupToken);
+  if (p.attempts >= SIGNUP_MAX_ATTEMPTS) throw new AppError(429, 'SIGNUP_CODE_LOCKED', 'Too many wrong codes. Request a new code.');
+  if (p.codeExpiresAt.getTime() <= Date.now()) throw new AppError(400, 'SIGNUP_CODE_EXPIRED', 'This code has expired. Request a new code.');
+  if (!timingSafeEqualStr(signupCodeHash(p.email, input.code), p.codeHash)) {
+    // Counted atomically, so parallel guesses cannot get more than the allowed tries.
+    const after = await PendingSignupModel.findOneAndUpdate({ _id: p._id }, { $inc: { attempts: 1 } }, { returnDocument: 'after' }).lean();
+    const left = Math.max(0, SIGNUP_MAX_ATTEMPTS - (after?.attempts ?? SIGNUP_MAX_ATTEMPTS));
+    throw new AppError(400, 'SIGNUP_CODE_INVALID', left ? `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Too many wrong codes. Request a new code.');
+  }
+  // One use: whoever removes the pending record first creates the account (a double click cannot create two).
+  const claimed = await PendingSignupModel.findOneAndDelete({ _id: p._id, tokenHash: p.tokenHash });
+  if (!claimed) throw BadRequest('This signup was already completed. Please sign in.');
+  return createAccount({ organizationName: p.organizationName, fullName: p.fullName, email: p.email, passwordHash: p.passwordHash, phone: p.phone, timezone: p.timezone ?? undefined, emailVerified: true }, client);
+};
+
+/** Sends a new code for a signup in progress (waits a minute between codes, at most 5 per hour). */
+export const resendSignupCode = async (signupToken: string) => {
+  const p = await pendingFor(signupToken);
+  const now = Date.now();
+  const wait = p.lastSentAt.getTime() + SIGNUP_RESEND_WAIT_MS - now;
+  if (wait > 0) throw new AppError(429, 'SIGNUP_WAIT', `Please wait ${Math.ceil(wait / 1000)} seconds before requesting a new code.`, { retryAfterSec: Math.ceil(wait / 1000) });
+  if (p.sends >= SIGNUP_MAX_SENDS) throw new AppError(429, 'SIGNUP_LIMIT', 'Too many codes were sent. Please try again in an hour.');
+  const code = newCode();
+  // Only if nothing changed meanwhile (a parallel resend), so two clicks cannot send two codes.
+  const r = await PendingSignupModel.updateOne({ _id: p._id, lastSentAt: p.lastSentAt }, { $set: { codeHash: signupCodeHash(p.email, code), codeExpiresAt: new Date(now + SIGNUP_CODE_TTL_MS), attempts: 0, lastSentAt: new Date(now) }, $inc: { sends: 1 } });
+  if (!r.modifiedCount) throw new AppError(429, 'SIGNUP_WAIT', 'A new code is already on its way.');
+  await sendSignupCode(p, code);
+  return { email: p.email, codeExpiresAt: new Date(now + SIGNUP_CODE_TTL_MS), resendAfterSec: SIGNUP_RESEND_WAIT_MS / 1000 };
 };
 
 export const login = async (email: string, password: string, client: ClientInfo) => {
@@ -74,21 +180,30 @@ export const login = async (email: string, password: string, client: ClientInfo)
 };
 
 /** Rotates refresh tokens; reuse of a rotated token revokes the entire family. */
+/** Concurrent refreshes (several tabs, a retried request) within this window are not treated as token theft. */
+export const REFRESH_GRACE_MS = 15_000;
+
 export const refresh = async (token: string | undefined, client: ClientInfo) => {
   if (!token) throw Unauthorized('Missing refresh token');
-  const record = await RefreshTokenModel.findOne({ tokenHash: sha256(token) });
-  if (!record) throw Unauthorized('Invalid refresh token');
-  if (record.revokedAt) {
-    await RefreshTokenModel.updateMany({ family: record.family, revokedAt: null }, { revokedAt: new Date() });
-    throw Unauthorized('Refresh token reuse detected; all sessions in this chain were revoked');
+  const hash = sha256(token);
+  const now = new Date();
+  // Atomically claim the token so two simultaneous refreshes cannot both rotate it.
+  let record = await RefreshTokenModel.findOneAndUpdate({ tokenHash: hash, revokedAt: null }, { $set: { revokedAt: now, replacedByHash: 'pending' } }, { returnDocument: 'after' });
+  if (!record) {
+    const prev = await RefreshTokenModel.findOne({ tokenHash: hash });
+    if (!prev) throw Unauthorized('Invalid refresh token');
+    const rotatedJustNow = !!prev.replacedByHash && !!prev.revokedAt && now.getTime() - prev.revokedAt.getTime() < REFRESH_GRACE_MS;
+    if (!rotatedJustNow) {
+      await RefreshTokenModel.updateMany({ family: prev.family, revokedAt: null }, { revokedAt: now });
+      throw Unauthorized('Refresh token reuse detected; all sessions in this chain were revoked');
+    }
+    record = prev; // lost a benign race: issue a sibling token in the same family
   }
-  if (record.expiresAt < new Date()) throw Unauthorized('Refresh token expired');
+  if (record.expiresAt < now) throw Unauthorized('Refresh token expired');
   const user = await UserModel.findById(record.userId);
   if (!user || user.status !== 'active') throw Unauthorized('Account is not active');
   const tokens = await issueTokens(user, client, record.family);
-  record.revokedAt = new Date();
-  record.replacedByHash = sha256(tokens.refreshToken);
-  await record.save();
+  if (record.replacedByHash === 'pending') await RefreshTokenModel.updateOne({ _id: record._id }, { $set: { replacedByHash: sha256(tokens.refreshToken) } });
   return { user: publicUser(user.toObject()), ...tokens };
 };
 
@@ -99,6 +214,9 @@ export const logout = async (token: string | undefined) => {
 export const logoutAll = async (userId: string) => {
   await RefreshTokenModel.updateMany({ userId, revokedAt: null }, { revokedAt: new Date() });
 };
+
+/** Revocation time rounded down to the second: token "iat" is in seconds, so a new login right after is not caught by it. */
+const revokedNow = () => new Date(Math.floor(Date.now() / 1000) * 1000);
 
 export const forgotPassword = async (email: string) => {
   const user = await UserModel.findOne({ email, status: 'active' });
@@ -117,6 +235,7 @@ export const resetPassword = async (token: string, password: string) => {
   user.passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   user.passwordResetTokenHash = undefined;
   user.passwordResetExpires = undefined;
+  user.sessionsRevokedAt = revokedNow(); // access tokens already handed out stop working too, not only refresh tokens
   await user.save();
   await logoutAll(String(user._id));
   await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.password_reset', resourceType: 'user', resourceId: String(user._id) });
@@ -136,6 +255,7 @@ export const changePassword = async (userId: string, current: string, next: stri
   const user = await UserModel.findById(userId).select('+passwordHash');
   if (!user || !(await bcrypt.compare(current, user.passwordHash ?? ''))) throw BadRequest('Current password is incorrect');
   user.passwordHash = await bcrypt.hash(next, BCRYPT_ROUNDS);
+  user.sessionsRevokedAt = revokedNow();
   await user.save();
   await logoutAll(userId);
 };

@@ -19,7 +19,7 @@ const campaignSchema = new Schema(
     /** Channel content. whatsapp: a WaOutbound message (usually a template). email: subject/html/text + sender. */
     content: {
       whatsapp: Schema.Types.Mixed,
-      email: { subject: String, html: String, text: String, templateId: { type: Schema.Types.ObjectId, ref: 'EmailTemplate' }, provider: String, accountKey: String },
+      email: { subject: String, html: String, text: String, source: String, design: String, banner: { title: String, subtitle: String, imageUrl: String }, preheader: String, templateId: { type: Schema.Types.ObjectId, ref: 'EmailTemplate' }, provider: String, accountKey: String },
     },
     purpose: { type: String, enum: ['marketing', 'service'], default: 'marketing' },
     scheduledAt: Date,
@@ -32,6 +32,8 @@ const campaignSchema = new Schema(
     stats: { targeted: Number, queued: Number, blocked: Number, sent: Number, delivered: Number, read: Number, failed: Number, updatedAt: Date },
     approvalId: { type: Schema.Types.ObjectId, ref: 'Approval' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    /** Who pressed Send/Launch: every message of this campaign counts towards this person's usage. */
+    launchedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     launchedAt: Date,
     completedAt: Date,
@@ -43,4 +45,5 @@ const campaignSchema = new Schema(
 );
 campaignSchema.index({ organizationId: 1, status: 1, createdAt: -1 });
 campaignSchema.index({ status: 1, scheduledAt: 1 });
+campaignSchema.index({ organizationId: 1, launchedBy: 1, launchedAt: -1 });
 export const CampaignModel = model('Campaign', campaignSchema);

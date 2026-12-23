@@ -64,7 +64,7 @@ export const messageTextForAi = async (orgId: string, m: MsgLite): Promise<strin
       if (!media.id) return '(The customer sent a voice message that could not be loaded.)';
       try {
         const { buf, mimeType } = await download(orgId, media.id, MEDIA_LIMITS.audio);
-        const cfg = await resolveAiConfig(orgId);
+        const cfg = await resolveAiConfig(orgId, 'transcribe');
         const t = await transcribe(orgId, buf, `voice.${audioExt(mimeType || media.mimeType || '')}`, mimeType || media.mimeType || 'audio/ogg', cfg);
         const transcript = t.text.slice(0, 4000);
         await MessageModel.updateOne({ _id: m._id }, { 'media.transcript': transcript || '(no speech)' });

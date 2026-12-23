@@ -100,7 +100,7 @@ export const TRIGGER_FIELDS: Record<string, FieldSpec[]> = {
 
 export const STEP_FIELDS: Record<string, FieldSpec[]> = {
   send_whatsapp_template: [
-    { key: 'templateName', label: 'Approved template', kind: 'wa_template', required: true },
+    { key: 'templateName', label: 'Template', kind: 'wa_template', required: true },
     { key: 'bodyParams', label: 'Body variables ({{1}}, {{2}}…)', kind: 'list', hint: 'One value per line; placeholders allowed.' },
     { key: 'purpose', label: 'Purpose', kind: 'select', options: ['marketing', 'service'] },
   ],

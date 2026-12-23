@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isPrivateIp, publicFetchInit } from '../../common/utils/safe-net';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import JSZip from 'jszip';
@@ -57,16 +58,7 @@ export const extractTextFromBuffer = async (kind: KbFileKind, buf: Buffer) => {
 };
 
 // ---------- SSRF-safe URL fetching ----------
-const isPrivateIp = (ip: string) => {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  const v = ip.toLowerCase();
-  if (v.startsWith('::ffff:')) return isPrivateIp(v.slice(7));
-  return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80');
-};
-
+export { isPrivateIp };
 export const assertPublicUrl = async (raw: string, allowPrivate = false) => {
   let u: URL;
   try { u = new URL(raw); } catch { throw BadRequest('Invalid URL'); }
@@ -83,7 +75,7 @@ export const fetchUrlText = async (url: string, opts: { allowPrivate?: boolean }
   let current = url;
   for (let hop = 0; hop < 4; hop++) {
     await assertPublicUrl(current, opts.allowPrivate);
-    const res = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': 'ABA-KnowledgeBot/1.0', Accept: 'text/html,text/plain;q=0.9' } });
+    const res = await fetch(current, { ...publicFetchInit(opts.allowPrivate), redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': 'ABA-KnowledgeBot/1.0', Accept: 'text/html,text/plain;q=0.9' } });
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) { current = new URL(res.headers.get('location')!, current).toString(); continue; }
     if (!res.ok) throw BadRequest(`URL returned HTTP ${res.status}`);
     const type = res.headers.get('content-type') ?? '';

@@ -1,25 +1,25 @@
 'use client';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, CheckCircle2, Circle, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
+import { BookOpen, CheckCircle2, Circle, Eye, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Badge, Button, Card, CardBody, CardHeader, PageLoader, Switch } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import type { Integration, Me } from '@/types/api';
+import type { AiSettings } from './_lib/types';
+import { AiBrainCard } from './_components/ai-brain-card';
+import { ChatLearningCard } from './_components/chat-learning-card';
 import { SettingRow } from './_components/setting-row';
 import { TextSetting } from './_components/text-setting';
 import { TryItBox } from './_components/try-it-box';
+import { MailboxStatusList } from './_components/mailbox-status';
 
-interface AiSettings {
-  autoReplyEnabled?: boolean; emailAutoReplyEnabled?: boolean; confidenceThreshold?: number; escalationKeywords?: string[];
-  holdingReplyEnabled?: boolean; holdingReplyText?: string; signature?: string;
-}
 
-const DEFAULT_HOLDING = 'Thank you for your message! A member of our team will get back to you shortly.';
+const DEFAULT_HOLDING = 'Please wait a moment while I connect you with our team.';
 
 const CAREFUL = [
   { value: 0.8, label: 'Careful', sub: 'Answers only when very sure. More questions go to your team.' },
@@ -34,15 +34,17 @@ export default function AiSetupPage() {
   const org = useQuery({ queryKey: ['org-current'], queryFn: () => api.get<Me['organization']>('/organizations/current') });
   const integrations = useQuery({ queryKey: ['integrations', 'list'], queryFn: () => api.get<Integration[]>('/integrations'), enabled: can('integrations:manage'), retry: false });
   const docs = useQuery({ queryKey: ['kb-docs-count'], queryFn: () => api.get<{ status: string; enabled?: boolean }[]>('/knowledge-base?limit=100'), enabled: can('knowledge:manage'), retry: false });
-  const save = useMutationToast((ai: AiSettings) => api.patch('/organizations/current', { settings: { ai } }), { success: 'Saved', invalidate: [['org-current']] });
+  const trained = useQuery({ queryKey: ['trained-state-count'], queryFn: () => api.list<unknown>('/trained-answers?limit=1'), retry: false });
+  const save = useMutationToast((ai: AiSettings) => api.patch('/organizations/current', { settings: { ai } }), { success: 'Saved', invalidate: [['org-current'], ['ai-providers'], ['chat-memory']] });
 
   if (org.isLoading) return <PageLoader />;
   const ai = ((org.data?.settings as unknown as { ai?: AiSettings })?.ai ?? {}) as AiSettings;
   const connected = (p: string) => integrations.data?.some((i) => i.provider === p && i.status === 'connected');
   const readyDocs = docs.data?.filter((d) => d.status === 'ready').length ?? 0;
   const steps = [
-    { ok: !!connected('openai'), label: 'AI connected (OpenAI key)', href: '/integrations' },
+    { ok: ['openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible'].some((p) => connected(p)), label: 'AI connected (OpenAI, Gemini, Meta AI, Ollama or another)', href: '/integrations' },
     { ok: readyDocs > 0, label: readyDocs ? `AI has learned ${readyDocs} document${readyDocs > 1 ? 's' : ''}` : 'Teach the AI about your business', href: '/knowledge-base' },
+    { ok: (trained.data?.meta.total ?? 0) > 0, label: trained.data?.meta.total ? `${trained.data.meta.total} trained question${trained.data.meta.total > 1 ? 's' : ''} and answers` : 'Teach answers to common questions', href: '/trained-answers' },
     { ok: !!connected('whatsapp'), label: 'WhatsApp connected', href: '/integrations' },
     { ok: !!connected('mailbox'), label: 'Support mailbox connected (to read emails)', href: '/integrations' },
   ];
@@ -68,6 +70,8 @@ export default function AiSetupPage() {
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
+        <AiBrainCard ai={ai} editable={editable} canTeach={can('knowledge:manage')} save={(p) => save.mutate(p)} />
+        <ChatLearningCard ai={ai} editable={editable} canTeach={can('knowledge:manage')} save={(p) => save.mutate(p)} />
         <Card>
           <CardHeader title="Automatic replies" description={editable ? undefined : 'Only admins can change these settings.'} />
           <CardBody className="space-y-5">
@@ -77,11 +81,15 @@ export default function AiSetupPage() {
             <SettingRow icon={<Mail className="h-5 w-5 text-sky-600" />}>
               <Switch checked={!!ai.emailAutoReplyEnabled} disabled={!editable} onChange={(v) => save.mutate({ emailAutoReplyEnabled: v })} label="Reply to emails" description="Answers emails sent to your support mailbox, in the same email thread." />
               {ai.emailAutoReplyEnabled && integrations.data && !connected('mailbox') && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">Connect your support mailbox under Connections so the AI can read incoming emails.</p>}
+              <MailboxStatusList />
+            </SettingRow>
+            <SettingRow icon={<Eye className="h-5 w-5 text-violet-600" />}>
+              <Switch checked={ai.analyzeFirst !== false} disabled={!editable} onChange={(v) => save.mutate({ analyzeFirst: v })} label="Understand before replying" description="First reads the message and the chat so far: what is really asked, in which language, how the customer feels. Then it looks up the answer. Better replies, slightly slower." />
             </SettingRow>
             <SettingRow icon={<ShieldCheck className="h-5 w-5 text-brand-600" />}>
-              <Switch checked={!!ai.holdingReplyEnabled} disabled={!editable} onChange={(v) => save.mutate({ holdingReplyEnabled: v, ...(v && !ai.holdingReplyText ? { holdingReplyText: DEFAULT_HOLDING } : {}) })} label="Always reply" description="When the AI hands a question to your team, it first tells the customer someone will reply soon. It never makes up an answer." />
+              <Switch checked={ai.holdingReplyEnabled !== false} disabled={!editable} onChange={(v) => save.mutate({ holdingReplyEnabled: v, ...(v && !ai.holdingReplyText ? { holdingReplyText: DEFAULT_HOLDING } : {}) })} label="Always reply" description="When the AI hands a question to your team, it first tells the customer “Please wait a moment while I connect you with our team.” It never makes up an answer." />
             </SettingRow>
-            {ai.holdingReplyEnabled && <TextSetting label="Message sent while your team takes over" value={ai.holdingReplyText || DEFAULT_HOLDING} rows={2} disabled={!editable} onSave={(holdingReplyText) => save.mutate({ holdingReplyText })} saving={save.isPending} />}
+            {ai.holdingReplyEnabled !== false && <TextSetting label="Message sent while your team takes over" value={ai.holdingReplyText || DEFAULT_HOLDING} rows={2} disabled={!editable} onSave={(holdingReplyText) => save.mutate({ holdingReplyText })} saving={save.isPending} />}
           </CardBody>
         </Card>
 

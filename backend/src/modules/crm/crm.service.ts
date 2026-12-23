@@ -24,7 +24,7 @@ export const listTasks = async (orgId: string, q: { page: number; limit: number;
   const filter: Record<string, unknown> = { organizationId: orgId };
   if (q.status) filter.status = q.status;
   if (q.customerId) filter.customerId = q.customerId;
-  if (q.assignedTo) filter.assignedTo = q.assignedTo;
+  if (q.assignedTo) filter.assignedTo = q.assignedTo === 'none' ? null : q.assignedTo;
   const now = new Date();
   if (q.due === 'overdue') filter.dueAt = { $lt: now };
   if (q.due === 'today') { const end = new Date(now); end.setHours(23, 59, 59, 999); filter.dueAt = { $gte: now, $lte: end }; }

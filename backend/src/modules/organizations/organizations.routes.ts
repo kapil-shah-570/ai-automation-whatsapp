@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { AI_CHOICES } from '../ai/ai-providers';
 import { z } from 'zod';
 import { isValidTimezone } from '../../common/utils/timezone';
 import { recheckDeferredCampaigns } from '../campaigns/campaigns.service';
@@ -24,10 +25,11 @@ const settingsSchema = z.object({
       brand: z.object({
         description: z.string().max(5000), voice: z.string().max(1000), targetAudience: z.string().max(2000),
         objectives: z.string().max(2000), website: z.string().max(300), competitors: z.string().max(3000),
+        logoUrl: z.union([z.literal(''), z.string().max(500).regex(/^https:\/\/\S+$/, 'Use an https:// link to the logo image')]), color: z.union([z.literal(''), z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #1a5fd0')]),
       }).partial().optional(),
       approvals: z.object({
         bulkWhatsapp: z.boolean(), bulkEmail: z.boolean(), socialPublish: z.boolean(), aiPublicContent: z.boolean(),
-        promotionalOffers: z.boolean(), sensitiveResponses: z.boolean(),
+        promotionalOffers: z.boolean(), sensitiveResponses: z.boolean(), messageTemplates: z.boolean(),
       }).partial().optional(),
       messaging: z.object({
         maxMessagesPerCustomerPerWeek: z.number().int().min(0).max(100), quietHoursStart: z.number().int().min(0).max(23), quietHoursEnd: z.number().int().min(0).max(23),
@@ -35,6 +37,7 @@ const settingsSchema = z.object({
       ai: z.object({
         autoReplyEnabled: z.boolean(), confidenceThreshold: z.number().min(0).max(1), escalationKeywords: z.array(z.string().max(60)).max(100),
         emailAutoReplyEnabled: z.boolean(), holdingReplyEnabled: z.boolean(), holdingReplyText: z.string().trim().max(500), signature: z.string().trim().max(300),
+        provider: z.enum(AI_CHOICES), replyProvider: z.enum(AI_CHOICES), analyzeFirst: z.boolean(), learnFromChats: z.boolean(),
       }).partial().optional(),
       automation: z.object({
         allowedWebhookHosts: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+(:\d{1,5})?$/, 'Host name only, e.g. hooks.example.com')).max(50),

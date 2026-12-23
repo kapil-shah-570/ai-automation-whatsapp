@@ -3,7 +3,7 @@ import { getQueue, QUEUES } from '../../queue/queues';
 import { dispatchCampaign, finalizeRunningCampaigns, releaseHeldMessages } from './campaigns.service';
 
 export const registerCampaignJobs = () => {
-  registerProcessor(QUEUES.campaigns, 'dispatch', (job) => dispatchCampaign(job.data as { organizationId: string; campaignId: string }));
+  registerProcessor(QUEUES.campaigns, 'dispatch', (job) => dispatchCampaign(job.data as Parameters<typeof dispatchCampaign>[0]));
   registerProcessor(QUEUES.campaigns, 'finalize', () => finalizeRunningCampaigns());
   registerProcessor(QUEUES.campaigns, 'release-held', (job) => releaseHeldMessages(job.data as { organizationId: string; campaignId: string }));
 };

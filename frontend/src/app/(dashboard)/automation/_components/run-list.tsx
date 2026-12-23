@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { RefreshCw } from 'lucide-react';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Button, Card, Select } from '@/components/ui';
-import { RunStatusBadge } from './run-status';
+import { RunStatusBadge } from './run-status-badge';
 import { TRIGGER_LABELS } from '@/components/automation/workflow-meta';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { formatDateTime, timeAgo, titleCase } from '@/lib/utils';

@@ -277,6 +277,10 @@ describe('automation engine', () => {
     expect(c!.source).toBe('web_form');
     expect(c!.consent!.email!.status).toBe('opted_in');
     expect(c!.consent!.whatsapp!.status).toBe('unknown'); // no phone given → nothing to consent to
+    // Someone who unsubscribed cannot be opted back in by anyone filling in the public form with their address.
+    await CustomerModel.updateOne({ _id: c!._id }, { 'consent.email.status': 'opted_out' });
+    expect((await request(app).post(path).set('Idempotency-Key', 'submission-2').send({ fullName: 'Web Lead', email, consent: { email: true } })).status).toBe(202);
+    expect((await CustomerModel.findById(c!._id).lean())!.consent!.email!.status).toBe('opted_out');
     expect(c!.tags).toContain('web-lead');
     expect(((await runOf(form))!.trigger!.payload as { fields: { company: string } }).fields.company).toBe('Acme');
     expect((await request(app).post(path).send({ fullName: 'No contact' })).status).toBe(400);

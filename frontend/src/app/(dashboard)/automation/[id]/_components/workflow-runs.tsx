@@ -4,7 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { Button, Card, Select } from '@/components/ui';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { TRIGGER_LABELS } from '@/components/automation/workflow-meta';
-import { RunStatusBadge } from '../../_components/run-status';
+import { RunStatusBadge } from '../../_components/run-status-badge';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { formatDateTime, timeAgo, titleCase } from '@/lib/utils';
 import type { WorkflowRun } from '@/types/api';

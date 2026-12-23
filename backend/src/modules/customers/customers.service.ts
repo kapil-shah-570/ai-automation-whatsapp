@@ -2,6 +2,8 @@ import { Types } from 'mongoose';
 import { CustomerModel } from './customer.model';
 import { ActivityModel } from './activity.model';
 import { logActivity } from './activity.service';
+import { ConversationModel } from '../conversations/conversation.model';
+import { MessageModel } from '../conversations/message.model';
 import { buildCustomerFilter } from './customer-filter';
 import type { ListCustomersQuery } from './customers.validators';
 import { SegmentModel } from '../customer-segments/segment.model';
@@ -127,11 +129,17 @@ export const archiveCustomer = async (orgId: string, id: string, archived: boole
   if (!r.matchedCount) throw NotFound('Customer');
 };
 
-/** Permanent deletion (right to erasure): removes the customer and their timeline. */
+/** Removes everything tied to the given customers: timeline, conversations and messages. */
+const eraseCustomerData = async (orgId: string, ids: string[]) => {
+  const filter = { organizationId: orgId, customerId: { $in: ids } };
+  await Promise.all([ActivityModel.deleteMany(filter), MessageModel.deleteMany(filter), ConversationModel.deleteMany(filter)]);
+};
+
+/** Permanent deletion (right to erasure): removes the customer, their timeline, conversations and messages. */
 export const deleteCustomerPermanently = async (orgId: string, id: string) => {
   const r = await CustomerModel.deleteOne({ _id: id, organizationId: orgId });
   if (!r.deletedCount) throw NotFound('Customer');
-  await ActivityModel.deleteMany({ organizationId: orgId, customerId: id });
+  await eraseCustomerData(orgId, [id]);
   bus.emit('custom.event', { organizationId: orgId, name: 'customer.erased', payload: { customerId: id } });
 };
 
@@ -148,8 +156,10 @@ export const bulkAction = async (orgId: string, actorId: string, b: { ids: strin
     case 'archive': update = { archivedAt: new Date() }; break;
     case 'restore': update = { $unset: { archivedAt: 1 } }; break;
     case 'delete': {
+      // Only erase data of customers that really belong to this org (ids come from the client).
+      const owned = (await CustomerModel.find(filter).select('_id').lean()).map((c) => String(c._id));
       const r = await CustomerModel.deleteMany(filter);
-      await ActivityModel.deleteMany({ organizationId: orgId, customerId: { $in: b.ids } });
+      await eraseCustomerData(orgId, owned);
       return { matched: r.deletedCount, modified: r.deletedCount };
     }
   }
@@ -196,6 +206,29 @@ export const findPotentialDuplicates = async (orgId: string, limit = 50) =>
     { $project: { _id: 0, name: '$_id', count: 1, records: 1 } },
   ]);
 
+/**
+ * Moves the sources' conversations to the target. Conversations are unique per (customer, channel): if the target
+ * already has one on that channel, the messages move into it; otherwise the conversation itself is re-pointed.
+ */
+const mergeConversations = async (orgId: string, targetId: string, sourceIds: string[]) => {
+  const convos = await ConversationModel.find({ organizationId: orgId, customerId: { $in: sourceIds } }).lean();
+  for (const sc of convos) {
+    const tc = await ConversationModel.findOne({ organizationId: orgId, customerId: targetId, channel: sc.channel });
+    if (!tc) {
+      await ConversationModel.updateOne({ _id: sc._id }, { customerId: targetId });
+      continue;
+    }
+    await MessageModel.updateMany({ organizationId: orgId, conversationId: sc._id }, { conversationId: tc._id });
+    const newer = (a?: Date | null, b?: Date | null) => (b && (!a || b > a) ? b : a);
+    if (sc.lastMessageAt && (!tc.lastMessageAt || sc.lastMessageAt > tc.lastMessageAt)) tc.set({ lastMessageAt: sc.lastMessageAt, lastMessagePreview: sc.lastMessagePreview, lastDirection: sc.lastDirection });
+    tc.set({ lastInboundAt: newer(tc.lastInboundAt, sc.lastInboundAt), unreadCount: (tc.unreadCount ?? 0) + (sc.unreadCount ?? 0) });
+    if (sc.status === 'open' && tc.status === 'closed') tc.status = 'open';
+    await tc.save();
+    await ConversationModel.deleteOne({ _id: sc._id });
+  }
+  await MessageModel.updateMany({ organizationId: orgId, customerId: { $in: sourceIds } }, { customerId: targetId });
+};
+
 /** Merges sources into target: fills empty fields, unions tags, re-parents timeline, deletes sources. */
 export const mergeCustomers = async (orgId: string, actorId: string, targetId: string, sourceIds: string[]) => {
   if (sourceIds.includes(targetId)) throw BadRequest('Target cannot be one of the sources');
@@ -210,6 +243,7 @@ export const mergeCustomers = async (orgId: string, actorId: string, targetId: s
     for (const [k, v] of s.customFields ?? []) if (!target.customFields.has(k)) target.customFields.set(k, v);
   }
   await ActivityModel.updateMany({ organizationId: orgId, customerId: { $in: sourceIds } }, { customerId: targetId });
+  await mergeConversations(orgId, targetId, sourceIds);
   await CustomerModel.deleteMany({ _id: { $in: sourceIds }, organizationId: orgId }); // free unique phone/email first
   target.set(freed);
   await target.save();

@@ -28,6 +28,9 @@ const ensureSubscriber = () => {
   });
 };
 
+/** How long one stream may stay open before the browser must re-authenticate (it reconnects on its own). */
+const STREAM_MAX_MS = 9 * 60_000;
+
 export const sseHandler = (req: Request, res: Response) => {
   ensureSubscriber();
   const orgId = req.auth!.orgId;
@@ -40,9 +43,15 @@ export const sseHandler = (req: Request, res: Response) => {
   if (!clients.has(orgId)) clients.set(orgId, new Set());
   clients.get(orgId)!.add(res);
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  // A stream is authorized once, when it opens. End it every few minutes so the browser reconnects through
+  // authentication again: a deactivated or signed-out user (or an expired token) stops receiving events.
+  const expire = setTimeout(() => res.end(), STREAM_MAX_MS + Math.floor(Math.random() * 60_000));
   req.on('close', () => {
     clearInterval(ping);
-    clients.get(orgId)?.delete(res);
+    clearTimeout(expire);
+    const set = clients.get(orgId);
+    set?.delete(res);
+    if (set && !set.size) clients.delete(orgId);
   });
 };
 

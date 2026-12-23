@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { publicFetchInit } from '../../common/utils/safe-net';
 import { z } from 'zod';
 import { registerProvider } from '../integrations/provider-registry';
 import { assertPublicUrl } from '../knowledge-base/extract';
@@ -32,7 +33,7 @@ export const postJson = async (url: string, body: unknown, opts: { method?: 'POS
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   let res: Response;
   try {
-    res = await fetch(url, { method: opts.method ?? 'POST', headers, body: raw, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+    res = await fetch(url, { ...publicFetchInit(env.AUTOMATION_ALLOW_PRIVATE_WEBHOOKS), method: opts.method ?? 'POST', headers, body: raw, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
   } catch (err) {
     throw new WebhookCallError(`Webhook request failed: ${(err as Error).name === 'TimeoutError' ? 'timed out after 15s' : (err as Error).message}`, true);
   }

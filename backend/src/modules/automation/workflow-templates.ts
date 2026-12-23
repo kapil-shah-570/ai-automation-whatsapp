@@ -18,17 +18,17 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   {
     key: 'import-campaign-suggestion', letter: 'A', category: 'crm',
     name: 'Excel import → AI campaign suggestion',
-    description: 'When an import finishes, draft a campaign message with AI, submit it for approval, and give the team a review task. Imported customers are never messaged automatically.',
+    description: 'When an import finishes, draft a campaign message with AI (ready to use right away), and give the team a review task. Imported customers are never messaged automatically.',
     requirements: ['OpenAI integration (or platform AI key)'],
-    notes: ['Validation, normalisation, duplicate checks and the import report happen in the import pipeline before this runs.', 'After the draft is approved, create a campaign targeting the import; campaigns have their own approval step.'],
+    notes: ['Validation, normalisation, duplicate checks and the import report happen in the import pipeline before this runs.', 'The AI draft is a message template, so it is ready at once (unless the "AI WhatsApp & email templates" approval is turned on). Sending a campaign to the import follows the bulk-sending approval rule.'],
     settings: { allowReentry: true, reentryCooldownHours: 0 },
     definition: () => ({
       trigger: { type: 'customers.imported', config: { mode: 'per_import' } },
       conditions: { match: 'all', conditions: [{ field: 'trigger.createdCount', operator: 'gt', value: 0 }] },
       steps: [
         { id: 'draft', name: 'Draft campaign with AI', type: 'generate_marketing_content', config: { contentType: 'whatsapp_message', title: 'Welcome to our new customers', brief: { goal: 'Welcome newly imported customers and invite them to reply', audience: '{{trigger.createdCount}} newly imported customers' }, submitForApproval: true } },
-        { id: 'review', name: 'Review task', type: 'create_task', config: { title: 'Review AI campaign suggestion for the new import', description: 'Import {{trigger.importId}} added {{trigger.createdCount}} customers. Review "{{vars.marketingTitle}}" in Marketing, then create a campaign for the imported customers (approval required).', taskType: 'other', dueInHours: 24, assignTo: 'unassigned' } },
-        { id: 'notify', name: 'Notify marketing', type: 'notify_team', config: { title: 'Import complete: {{trigger.createdCount}} new customers', body: 'An AI campaign draft is waiting for approval. Imported customers are not contacted until a campaign is approved.', roles: ['org_admin', 'marketing_manager'], includeOwner: false, severity: 'info' } },
+        { id: 'review', name: 'Review task', type: 'create_task', config: { title: 'Review AI campaign suggestion for the new import', description: 'Import {{trigger.importId}} added {{trigger.createdCount}} customers. Review "{{vars.marketingTitle}}" in Marketing, then create a campaign for the imported customers.', taskType: 'other', dueInHours: 24, assignTo: 'unassigned' } },
+        { id: 'notify', name: 'Notify marketing', type: 'notify_team', config: { title: 'Import complete: {{trigger.createdCount}} new customers', body: 'An AI campaign draft is ready in Marketing. Imported customers are not contacted until someone creates and sends a campaign.', roles: ['org_admin', 'marketing_manager'], includeOwner: false, severity: 'info' } },
       ],
     }),
   },

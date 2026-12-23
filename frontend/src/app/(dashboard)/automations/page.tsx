@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { PageHeader } from '@/components/shared/page-header';
 import { ErrorState, PageLoader } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { api } from '@/lib/api-client';
 import { usePermission } from '@/lib/permissions';
 import { AiReplyCard } from './_components/ai-reply-card';

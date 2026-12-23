@@ -14,7 +14,14 @@ const conversationSchema = new Schema(
     lastMessagePreview: String,
     lastDirection: { type: String, enum: ['inbound', 'outbound'] },
     unreadCount: { type: Number, default: 0 },
-    escalated: { reason: String, at: Date },
+    /** Set when the AI hands the conversation to a person. Agents are alerted until someone acknowledges it. */
+    escalated: {
+      reason: String, at: Date,
+      /** The customer message the AI could not answer (highlighted in the inbox). */
+      messageId: { type: Schema.Types.ObjectId, ref: 'Message' },
+      acknowledgedAt: Date,
+      acknowledgedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    },
     summary: String,
     intent: String,
   },
@@ -23,4 +30,5 @@ const conversationSchema = new Schema(
 conversationSchema.index({ organizationId: 1, customerId: 1, channel: 1 }, { unique: true });
 conversationSchema.index({ organizationId: 1, status: 1, lastMessageAt: -1 });
 conversationSchema.index({ organizationId: 1, assignedTo: 1, status: 1 });
+conversationSchema.index({ organizationId: 1, 'escalated.acknowledgedAt': 1, 'escalated.at': -1 }, { partialFilterExpression: { 'escalated.at': { $exists: true } } });
 export const ConversationModel = model('Conversation', conversationSchema);

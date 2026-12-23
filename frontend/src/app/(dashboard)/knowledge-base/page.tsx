@@ -5,7 +5,7 @@ import { FileUp, Globe, RefreshCw, Trash2, Type } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Button, Card, ConfirmDialog, StatusBadge, Switch } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { AiStatusBanner } from '@/components/ai/ai-status-banner';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { useMutationToast } from '@/hooks/use-mutation-toast';

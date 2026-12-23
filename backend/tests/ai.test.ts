@@ -205,7 +205,18 @@ describe('AI support', () => {
     const after = await ConversationModel.findById(convo._id).lean();
     expect(after!.escalated?.reason).toMatch(/refund/i);
     await waitFor(async () => !!(await NotificationModel.exists({ organizationId: convo.organizationId, category: 'conversations' })));
-    expect(await MessageModel.countDocuments({ conversationId: convo._id, source: 'ai' })).toBe(1); // no AI reply to the escalated message
+    // No AI answer to the escalated message: only the one hand-off message, and the question is flagged for the team.
+    await waitFor(async () => (await MessageModel.countDocuments({ conversationId: convo._id, source: 'ai' })) === 2);
+    const handoff = await MessageModel.findOne({ conversationId: convo._id, source: 'ai' }).sort({ _id: -1 }).lean();
+    expect(handoff!.body).toBe('Please wait a moment while I connect you with our team.');
+    const flagged = await MessageModel.findById(after!.escalated!.messageId).lean();
+    expect(flagged!.body).toMatch(/refund/);
+    expect(flagged!.needsHuman?.reason).toMatch(/refund/i);
+    const pending = await request(app).get('/api/v1/conversations/escalations/pending').set(auth(token));
+    expect(pending.body.data.map((p: { conversationId: string }) => p.conversationId)).toContain(String(convo._id));
+    await request(app).post(`/api/v1/conversations/${convo._id}/acknowledge`).set(auth(token)).expect(200);
+    expect((await request(app).get('/api/v1/conversations/escalations/pending').set(auth(token))).body.data).toHaveLength(0);
+    expect((await ConversationModel.findById(convo._id).lean())!.escalated?.acknowledgedAt).toBeTruthy();
 
     const draft = await request(app).post(`/api/v1/ai/support/conversations/${convo._id}/draft`).set(auth(token));
     expect(draft.status).toBe(200);

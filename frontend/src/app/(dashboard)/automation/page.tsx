@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LayoutTemplate, Plus } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { Button, Field, Input, Modal, Tabs } from '@/components/ui';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';

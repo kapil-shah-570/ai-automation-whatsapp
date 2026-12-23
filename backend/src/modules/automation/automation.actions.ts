@@ -5,7 +5,7 @@ import { CustomerModel, LEAD_STATUSES } from '../customers/customer.model';
 import { UserModel } from '../users/user.model';
 import { logActivity } from '../customers/activity.service';
 import { queueWhatsAppMessage } from '../whatsapp/whatsapp.service';
-import { queueEmail } from '../email/email.service';
+import { queueEmail } from '../email/sending/email.service';
 import { createTask } from '../crm/crm.service';
 import { notify } from '../notifications/notifications.service';
 import { requestApproval } from '../approvals/approvals.service';
@@ -15,7 +15,7 @@ import { AiInteractionModel } from '../ai/ai-interaction.model';
 import { escalateConversation } from '../conversations/conversations.service';
 import { createGenerated, submitContent } from '../ai-marketing/marketing.service';
 import { createPost, submitPost } from '../social/social.service';
-import { renderTemplate, customerTemplateVars } from '../../common/utils/template';
+import { renderTemplate, customerTemplateVars, escapeHtml } from '../../common/utils/template';
 import { BadRequest, Unprocessable } from '../../common/errors';
 import { redis } from '../../database/redis';
 import { bus, type WfOrigin } from '../../events/bus';
@@ -52,6 +52,7 @@ export const templateVars = (ctx: Pick<ExecContext, 'customer' | 'trigger' | 'va
   trigger: ctx.trigger, vars: ctx.vars, workflow: { name: ctx.workflowName }, run: { id: ctx.runId },
 });
 const render = (ctx: ExecContext, s: string) => renderTemplate(s, templateVars(ctx));
+const renderHtml = (ctx: ExecContext, s: string) => renderTemplate(s, templateVars(ctx), escapeHtml);
 
 const needCustomer = (ctx: ExecContext) => {
   if (!ctx.customer) throw Unprocessable('This step needs a customer, but the run has none');
@@ -100,7 +101,7 @@ const executors: { [K in Step['type']]: Exec<K> } = {
     const c = needCustomer(ctx);
     const r = await queueEmail({
       organizationId: ctx.orgId, customerId: String(c._id), source: 'workflow', purpose: step.config.purpose, workflowRunId: ctx.runId,
-      idempotencyKey: idem(ctx, step), accountKey: step.config.accountKey, subject: render(ctx, step.config.subject), html: render(ctx, step.config.html),
+      idempotencyKey: idem(ctx, step), accountKey: step.config.accountKey, subject: render(ctx, step.config.subject), html: renderHtml(ctx, step.config.html),
     });
     return messageResult(r);
   },

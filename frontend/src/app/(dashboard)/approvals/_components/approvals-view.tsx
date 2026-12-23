@@ -4,7 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/components/shared/page-header';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Badge, Card, Select, StatusBadge } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { formatDateTime, timeAgo, titleCase } from '@/lib/utils';
 import type { Approval } from '@/types/api';

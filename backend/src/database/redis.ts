@@ -33,6 +33,8 @@ export const acquireLock = async (key: string, ttlMs: number): Promise<(() => Pr
 
 /** Returns true the first time a key is seen within ttl (idempotency guard). */
 export const claimOnce = async (key: string, ttlSec = 86400) => (await redis().set(`once:${key}`, '1', 'EX', ttlSec, 'NX')) === 'OK';
+/** Frees a claimOnce key early, so the next claim succeeds. */
+export const releaseOnce = async (key: string) => { await redis().del(`once:${key}`); };
 
 export const cacheGetOrSet = async <T>(key: string, ttlSec: number, loader: () => Promise<T>): Promise<T> => {
   const hit = await redis().get(`cache:${key}`);

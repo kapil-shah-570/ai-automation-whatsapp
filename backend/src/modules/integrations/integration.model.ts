@@ -1,6 +1,6 @@
 import { Schema, model } from 'mongoose';
 
-export const PROVIDERS = ['openai', 'whatsapp', 'smtp', 'gmail', 'resend', 'ses', 'facebook', 'instagram', 'linkedin', 'tiktok', 'n8n', 'mailbox'] as const;
+export const PROVIDERS = ['openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible', 'whatsapp', 'smtp', 'gmail', 'resend', 'ses', 'facebook', 'instagram', 'linkedin', 'tiktok', 'n8n', 'mailbox', 'google_places', 'serpapi'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 const integrationSchema = new Schema(

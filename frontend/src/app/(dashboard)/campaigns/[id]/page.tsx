@@ -1,4 +1,5 @@
 'use client';
+import { WrittenWhatsAppPreview } from '@/components/compose/previews';
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -7,7 +8,7 @@ import { Ban, Pause, Pencil, Play, Rocket, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, PageLoader, StatusBadge, ErrorState } from '@/components/ui';
 import { StatCard } from '@/components/shared/stat-card';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { EDITABLE_STATUSES } from '../_lib/campaign-utils';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
@@ -18,6 +19,8 @@ import { EditModal } from './_components/edit-modal';
 import { LaunchModal } from './_components/launch-modal';
 import { Recipients } from './_components/recipients';
 import { QuietHoursNotice } from './_components/quiet-hours-notice';
+import { FollowUpMenu } from './_components/follow-up-menu';
+import { DeleteSendsDialog } from '../_components/delete-sends-dialog';
 
 export default function CampaignDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -31,7 +34,7 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
   const [confirm, setConfirm] = useState<'cancel' | 'delete' | null>(null);
   const inv = [['campaign', id], ['campaigns'], ['campaign-stats', id]];
   const act = useMutationToast((a: 'pause' | 'resume' | 'cancel') => api.post(`/campaigns/${id}/${a}`), { success: 'Campaign updated', invalidate: inv, onSuccess: () => setConfirm(null) });
-  const del = useMutationToast(() => api.delete(`/campaigns/${id}`), { success: 'Campaign deleted', invalidate: [['campaigns']], onSuccess: () => router.push('/campaigns') });
+  const del = useMutationToast((withMessages: boolean) => api.delete(`/campaigns/${id}?withMessages=${withMessages}`), { success: 'Send deleted', invalidate: [['campaigns'], ['message-history']], onSuccess: () => router.push('/campaigns') });
 
   if (q.isLoading) return <PageLoader />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={q.refetch} />;
@@ -50,9 +53,12 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
           {['scheduled', 'running'].includes(c.status) && can('campaigns:send') && <Button variant="outline" onClick={() => act.mutate('pause')} loading={act.isPending}><Pause className="h-4 w-4" /> Pause</Button>}
           {c.status === 'paused' && can('campaigns:send') && <Button onClick={() => act.mutate('resume')} loading={act.isPending}><Play className="h-4 w-4" /> Resume</Button>}
           {['pending_approval', 'scheduled', 'running', 'paused'].includes(c.status) && can('campaigns:send') && <Button variant="danger" onClick={() => setConfirm('cancel')}><Ban className="h-4 w-4" /> Cancel</Button>}
-          {['draft', 'rejected', 'changes_requested', 'cancelled'].includes(c.status) && can('campaigns:write') && <Button variant="ghost" onClick={() => setConfirm('delete')} aria-label="Delete"><Trash2 className="h-4 w-4" /></Button>}
+          {can('campaigns:write') && <Button variant="ghost" onClick={() => setConfirm('delete')} aria-label="Delete"><Trash2 className="h-4 w-4" /></Button>}
         </div>}
       />
+      {['running', 'paused', 'completed', 'cancelled'].includes(c.status) && can('campaigns:write') && (
+        <Card className="mb-6"><CardBody className="flex flex-wrap items-center justify-between gap-3 text-sm"><span>Follow up with the people from this send.</span><FollowUpMenu c={c} /></CardBody></Card>
+      )}
       {c.status === 'pending_approval' && <Card className="mb-6 border-amber-300"><CardBody className="text-sm">Waiting for approval. <Link className="text-brand-600 underline" href={`/approvals?id=${c.approvalId}`}>Open approval request</Link></CardBody></Card>}
       {c.status === 'scheduled' && c.deferredUntil && <QuietHoursNotice c={c} />}
       {c.status === 'failed' && c.lastError && <Card className="mb-6 border-red-300"><CardBody className="text-sm text-red-700">Campaign failed: {c.lastError}</CardBody></Card>}
@@ -75,15 +81,17 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
           {c.launchedAt && <p><span className="text-muted">Started:</span> {formatDateTime(c.launchedAt)}</p>}
           {c.completedAt && <p><span className="text-muted">Completed:</span> {formatDateTime(c.completedAt)}</p>}
           {c.channel === 'email' && <p><span className="text-muted">Subject:</span> {c.content.email?.subject}</p>}
-          {c.channel === 'whatsapp' && <p><span className="text-muted">Template:</span> {(c.content.whatsapp as { template?: { name: string } })?.template?.name}</p>}
+          {c.channel === 'whatsapp' && (c.content.whatsapp as { template?: { name: string } })?.template && <p><span className="text-muted">Template:</span> {(c.content.whatsapp as { template: { name: string } }).template.name}</p>}
+          {c.channel === 'whatsapp' && (c.content.whatsapp as { type?: string })?.type === 'text' && <p><span className="text-muted">Message:</span> written now (reaches people who messaged in the last 24 hours)</p>}
         </CardBody></Card>
-        <div className="lg:col-span-2">{running ? <Recipients id={id} /> : c.channel === 'email' && <Card><CardHeader title="Preview" /><CardBody><iframe title="Preview" sandbox="" className="h-96 w-full rounded border border-default bg-white" srcDoc={c.content.email?.html} /></CardBody></Card>}</div>
+        <div className="lg:col-span-2">{running ? <Recipients id={id} /> : c.channel === 'email' ? <Card><CardHeader title="Preview" /><CardBody><iframe title="Preview" sandbox="" className="h-96 w-full rounded border border-default bg-white" srcDoc={c.content.email?.html} /></CardBody></Card>
+          : (c.content.whatsapp as { type?: string; text?: string })?.type === 'text' && <Card><CardHeader title="Preview" /><CardBody><WrittenWhatsAppPreview text={(c.content.whatsapp as { text: string }).text} /></CardBody></Card>}</div>
       </div>
 
       {editing && <EditModal c={c} onClose={() => setEditing(false)} />}
       {launching && <LaunchModal c={c} onClose={() => setLaunching(false)} />}
       <ConfirmDialog open={confirm === 'cancel'} onClose={() => setConfirm(null)} onConfirm={() => act.mutate('cancel')} danger title="Cancel campaign?" message="Messages that have not been sent yet are cancelled. Messages already sent cannot be recalled." loading={act.isPending} />
-      <ConfirmDialog open={confirm === 'delete'} onClose={() => setConfirm(null)} onConfirm={() => del.mutate(undefined)} danger title="Delete campaign?" message="This permanently deletes the campaign." loading={del.isPending} />
+      <DeleteSendsDialog open={confirm === 'delete'} onClose={() => setConfirm(null)} onConfirm={(w) => del.mutate(w)} what="this send" loading={del.isPending} />
     </RequirePermission>
   );
 }

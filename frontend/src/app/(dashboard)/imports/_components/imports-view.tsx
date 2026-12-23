@@ -4,7 +4,7 @@ import { FileSpreadsheet } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Card, CardHeader, StatusBadge } from '@/components/ui';
-import { RequirePermission } from '@/components/layout/auth-guard';
+import { RequirePermission } from '@/components/layout/require-permission';
 import { usePagedList } from '@/hooks/use-paged-list';
 import { formatDateTime, formatNumber } from '@/lib/utils';
 import type { CustomerImport } from '@/types/api';

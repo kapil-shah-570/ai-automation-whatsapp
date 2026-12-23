@@ -9,7 +9,10 @@ import { pageMeta, paginationSchema, toSkip } from '../../common/utils/paginatio
 import { NotFound } from '../../common/errors';
 import { AiInteractionModel } from './ai-interaction.model';
 import { aiStats, askAssistant, draftForConversation, generateSupportAnswer, summarizeConversation } from './support.service';
-import { resolveAiConfig } from './ai.client';
+import { aiOverview, resolveAiConfig } from './ai.client';
+import { relearnKnowledge, staleKnowledge } from '../knowledge-base/knowledge.service';
+import { relearnTrained, staleTrained } from '../trained-answers/match';
+import { relearnMemory } from '../chat-memory/chat-memory.service';
 import { audit } from '../audit-logs/audit-logs.service';
 
 const oid = z.string().regex(/^[a-f0-9]{24}$/);
@@ -21,10 +24,24 @@ const aiLimit = rateLimit({ windowSec: 60, max: 30, prefix: 'ai', key: (req) => 
 aiRouter.get('/status', authorize('ai:use'), h(async (req, res) => {
   try {
     const c = await resolveAiConfig(req.auth!.orgId);
-    ok(res, { configured: true, source: c.source, chatModel: c.chatModel, embeddingModel: c.embeddingModel });
+    ok(res, { configured: true, provider: c.provider, source: c.source, chatModel: c.chatModel, embeddingModel: c.embeddingModel });
   } catch {
     ok(res, { configured: false });
   }
+}));
+/** Which AI does each job (replies, writing, photos, knowledge search, voice) and what needs re-learning after a switch. */
+aiRouter.get('/providers', authorize('ai:use'), h(async (req, res) => {
+  const orgId = req.auth!.orgId;
+  const [overview, kb, trained] = await Promise.all([aiOverview(orgId), staleKnowledge(orgId), staleTrained(orgId)]);
+  ok(res, { ...overview, relearn: { knowledge: kb.stale, trained, model: kb.model } });
+}));
+/** After switching AI (e.g. OpenAI → Gemini): re-learn knowledge, trained answers and past chats with the new search model. */
+aiRouter.post('/relearn', authorize('knowledge:manage'), rateLimit({ windowSec: 300, max: 3, prefix: 'ai-relearn', key: (req) => req.auth?.orgId ?? 'anon' }), h(async (req, res) => {
+  const orgId = req.auth!.orgId;
+  const knowledge = await relearnKnowledge(orgId);
+  const [trained, memory] = await Promise.all([relearnTrained(orgId), relearnMemory(orgId)]);
+  await audit(req, 'ai.relearn', 'ai', undefined, { knowledge: knowledge.queued, trained, memory });
+  ok(res, { knowledge: knowledge.queued, trained, memory });
 }));
 aiRouter.post('/support/conversations/:id/draft', authorize('ai:use'), aiLimit, validate({ params: z.object({ id: oid }) }), h(async (req, res) => {
   ok(res, await draftForConversation(req.auth!.orgId, req.params.id as string, req.auth!.userId));

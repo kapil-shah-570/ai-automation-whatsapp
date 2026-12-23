@@ -6,27 +6,8 @@ import { TemplateSender } from '@/components/whatsapp/template-sender';
 import { Badge, Card, CardBody, CardHeader, Checkbox, Field, Input, Select, Textarea } from '@/components/ui';
 import { api } from '@/lib/api-client';
 import { formatNumber, sendDuration } from '@/lib/utils';
-import type { Campaign, CampaignAudience, EmailTemplate, RuleSet, Segment } from '@/types/api';
-
-export interface CampaignDraft {
-  name: string; description: string; channel: 'whatsapp' | 'email'; audience: CampaignAudience; purpose: 'marketing' | 'service';
-  respectQuietHours: boolean; throttlePerMinute: number;
-  email: { subject: string; html: string; templateId: string }; whatsapp: unknown;
-}
-
-export const draftFromCampaign = (c?: Campaign): CampaignDraft => ({
-  name: c?.name ?? '', description: c?.description ?? '', channel: c?.channel ?? 'email',
-  audience: c?.audience ?? { type: 'segment', segmentId: '' }, purpose: c?.purpose ?? 'marketing',
-  respectQuietHours: c?.respectQuietHours ?? true, throttlePerMinute: c?.throttlePerMinute ?? 60,
-  email: { subject: c?.content.email?.subject ?? '', html: c?.content.email?.html ?? '', templateId: c?.content.email?.templateId ?? '' },
-  whatsapp: c?.content.whatsapp ?? null,
-});
-
-export const draftToBody = (d: CampaignDraft) => ({
-  name: d.name, description: d.description || undefined, channel: d.channel, audience: d.audience, purpose: d.purpose,
-  respectQuietHours: d.respectQuietHours, throttlePerMinute: d.throttlePerMinute,
-  content: d.channel === 'email' ? { email: { subject: d.email.subject || undefined, html: d.email.html || undefined, templateId: d.email.templateId || undefined } } : { whatsapp: d.whatsapp ?? undefined },
-});
+import type { EmailTemplate, RuleSet, Segment } from '@/types/api';
+import type { CampaignDraft } from '../_lib/campaign-draft';
 
 export function CampaignForm({ value, onChange, lockChannel }: { value: CampaignDraft; onChange: (d: CampaignDraft) => void; lockChannel?: boolean }) {
   const set = (p: Partial<CampaignDraft>) => onChange({ ...value, ...p });
@@ -86,9 +67,3 @@ export function CampaignForm({ value, onChange, lockChannel }: { value: Campaign
     </div>
   );
 }
-
-export const draftValid = (d: CampaignDraft) =>
-  !!d.name.trim() && (d.audience.type === 'segment' ? !!d.audience.segmentId : d.audience.type === 'rules' ? d.audience.rules.conditions.length > 0 : d.audience.type === 'all' || d.audience.customerIds.length > 0) &&
-  (d.channel === 'email' ? !!(d.email.templateId || (d.email.subject && d.email.html)) : !!d.whatsapp);
-
-export const SubmitRow = ({ children }: { children: React.ReactNode }) => <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 border-t border-default bg-surface px-1 py-3">{children}</div>;

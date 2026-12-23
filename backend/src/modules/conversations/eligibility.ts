@@ -31,11 +31,12 @@ export const frequencyCapReached = async (orgId: string, customerId: unknown) =>
  * - marketing requires explicit opt-in and respects the frequency cap
  * - free-form (non-template) messages only inside the 24h customer service window
  */
-export const checkWhatsAppEligibility = async (orgId: string, c: CustomerLike, opts: { purpose: Purpose; isTemplate: boolean }): Promise<EligibilityResult> => {
+export const checkWhatsAppEligibility = async (orgId: string, c: CustomerLike, opts: { purpose: Purpose; isTemplate: boolean; allowOptedOut?: boolean }): Promise<EligibilityResult> => {
   if (!c.phone) return { ok: false, code: 'NO_PHONE', reason: 'Customer has no phone number' };
   if (c.communicationPreferences?.doNotContact) return { ok: false, code: 'DO_NOT_CONTACT', reason: 'Customer is marked do-not-contact' };
   const consent = c.consent?.whatsapp?.status ?? 'unknown';
-  if (consent === 'opted_out') return { ok: false, code: 'OPTED_OUT', reason: 'Customer opted out of WhatsApp messages' };
+  // allowOptedOut: only for the one-time system confirmation of an opt-out ("You have been unsubscribed").
+  if (consent === 'opted_out' && !opts.allowOptedOut) return { ok: false, code: 'OPTED_OUT', reason: 'Customer opted out of WhatsApp messages' };
   if (opts.purpose === 'marketing') {
     if (consent !== 'opted_in') return { ok: false, code: 'NO_CONSENT', reason: 'Marketing messages require WhatsApp opt-in consent' };
     if (!opts.isTemplate && !withinServiceWindow(c.lastInboundAt)) return { ok: false, code: 'TEMPLATE_REQUIRED', reason: 'Outside the 24-hour window: an approved template is required' };

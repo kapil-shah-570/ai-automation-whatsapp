@@ -1,6 +1,7 @@
 import { AuthGuard } from '@/components/layout/auth-guard';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Topbar } from '@/components/layout/topbar';
+import { EscalationAlarm } from '@/components/layout/escalation-alarm';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -11,6 +12,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <Topbar />
           <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
         </div>
+        <EscalationAlarm />
       </div>
     </AuthGuard>
   );

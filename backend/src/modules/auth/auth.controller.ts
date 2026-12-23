@@ -13,7 +13,10 @@ const sendSession = (res: Response, r: { user: unknown; accessToken: string; ref
   return (status === 201 ? created : ok)(res, { user: r.user, accessToken: r.accessToken });
 };
 
-export const register = async (req: Request, res: Response) => sendSession(res, await svc.register(req.body, client(req)), 201);
+/** Signup step 1: emails a code; the account is created only after the code is confirmed. */
+export const register = async (req: Request, res: Response) => { res.status(202).json({ success: true, data: await svc.startSignup(req.body, client(req)) }); };
+export const verifySignup = async (req: Request, res: Response) => sendSession(res, await svc.verifySignup(req.body, client(req)), 201);
+export const resendSignupCode = async (req: Request, res: Response) => { res.json({ success: true, data: await svc.resendSignupCode(req.body.signupToken) }); };
 export const login = async (req: Request, res: Response) => sendSession(res, await svc.login(req.body.email, req.body.password, client(req)));
 export const refresh = async (req: Request, res: Response) => {
   try {

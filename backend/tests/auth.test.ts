@@ -3,6 +3,9 @@ import request from 'supertest';
 import { app, registerOrg, auth, PASSWORD, uniq } from './helpers';
 import { UserModel } from '../src/modules/users/user.model';
 import { sha256 } from '../src/common/utils/crypto';
+import { RefreshTokenModel } from '../src/modules/auth/refresh-token.model';
+
+const rtHash = (cookies: string[]) => sha256(decodeURIComponent(cookies.join(';').match(/aba_rt=([^;]+)/)![1]!));
 
 describe('auth', () => {
   it('registers an org admin and returns session', async () => {
@@ -21,7 +24,7 @@ describe('auth', () => {
     expect(weak.body.error.code).toBe('VALIDATION_ERROR');
     const email = `dup${uniq()}@t.dev`;
     await registerOrg({ email });
-    const dup = await request(app).post('/api/v1/auth/register').send({ organizationName: 'Y Co', fullName: 'A B', email, password: PASSWORD });
+    const dup = await request(app).post('/api/v1/auth/register').send({ organizationName: 'Y Co', fullName: 'A B', email, phone: '+9779812345678', password: PASSWORD, confirmPassword: PASSWORD });
     expect(dup.status).toBe(409);
   });
 
@@ -36,11 +39,23 @@ describe('auth', () => {
     const r1 = await request(app).post('/api/v1/auth/refresh').set('Cookie', c1);
     expect(r1.status).toBe(200);
     const c2 = ([] as string[]).concat(r1.headers['set-cookie']);
-    // reuse old token -> revoked family
+    // reuse of the old token after the grace window -> revoked family
+    await RefreshTokenModel.updateOne({ tokenHash: rtHash(c1) }, { revokedAt: new Date(Date.now() - 60_000) });
     const reuse = await request(app).post('/api/v1/auth/refresh').set('Cookie', c1);
     expect(reuse.status).toBe(401);
     const afterReuse = await request(app).post('/api/v1/auth/refresh').set('Cookie', c2);
     expect(afterReuse.status).toBe(401);
+  });
+
+  it('tolerates concurrent refreshes of the same token (several tabs)', async () => {
+    const email = `multi${uniq()}@t.dev`;
+    await registerOrg({ email });
+    const login = await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD });
+    const c1 = ([] as string[]).concat(login.headers['set-cookie']);
+    const [a, b] = await Promise.all([1, 2].map(() => request(app).post('/api/v1/auth/refresh').set('Cookie', c1)));
+    expect([a!.status, b!.status]).toEqual([200, 200]);
+    // Both new sessions keep working: no family revocation.
+    for (const r of [a!, b!]) expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', ([] as string[]).concat(r.headers['set-cookie']))).status).toBe(200);
   });
 
   it('resets password via token', async () => {
@@ -99,7 +114,7 @@ describe('users & RBAC', () => {
     const r = await request(app).patch('/api/v1/organizations/current').set(auth(a.token)).send({ settings: { brand: { voice: 'Friendly' } } });
     expect(r.status).toBe(200);
     expect(r.body.data.settings.brand.voice).toBe('Friendly');
-    expect(r.body.data.settings.approvals.bulkEmail).toBe(true);
+    expect(r.body.data.settings.approvals.bulkEmail).toBe(false); // bulk sends need no approval by default; untouched by a partial update
     const logs = await request(app).get('/api/v1/audit-logs').set(auth(a.token));
     expect(logs.body.data.some((l: { action: string }) => l.action === 'organization.updated')).toBe(true);
   });

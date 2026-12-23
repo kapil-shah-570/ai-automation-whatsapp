@@ -1,4 +1,6 @@
-export interface PageMeta { page: number; limit: number; total: number; pages: number }
+export interface PageMeta { page: number; limit: number; total: number; pages: number; /** Cursor-paged lists: more items exist past this page. */ hasMore?: boolean }
+/** GET /conversations/escalations/pending: hand-offs no agent has acknowledged yet. */
+export interface PendingEscalation { conversationId: string; channel: 'whatsapp' | 'email'; reason: string; at: string; customerName: string; preview: string }
 export interface ApiEnvelope<T> { success: boolean; data?: T; meta?: PageMeta; error?: { code: string; message: string; details?: unknown } }
 
 export type Role = 'super_admin' | 'org_admin' | 'marketing_manager' | 'support_agent' | 'employee' | 'viewer';
@@ -9,8 +11,8 @@ export interface User {
 }
 export interface OrgSettings {
   timezone: string; defaultCountry: string; defaultLanguage: string;
-  brand: { description: string; voice: string; targetAudience: string; objectives: string; website: string; competitors: string };
-  approvals: Record<'bulkWhatsapp' | 'bulkEmail' | 'socialPublish' | 'aiPublicContent' | 'promotionalOffers' | 'sensitiveResponses', boolean>;
+  brand: { description: string; voice: string; targetAudience: string; objectives: string; website: string; competitors: string; logoUrl?: string; color?: string };
+  approvals: Record<'bulkWhatsapp' | 'bulkEmail' | 'socialPublish' | 'aiPublicContent' | 'promotionalOffers' | 'sensitiveResponses' | 'messageTemplates', boolean>;
   messaging: { maxMessagesPerCustomerPerWeek: number; quietHoursStart: number; quietHoursEnd: number };
   ai: { autoReplyEnabled: boolean; confidenceThreshold: number; escalationKeywords: string[] };
   automation?: { allowedWebhookHosts: string[] };
@@ -57,7 +59,7 @@ export interface IntegrationField {
 }
 export interface IntegrationPreset { key: string; label: string; values: Record<string, string | number | boolean>; note?: string; ask?: string[] }
 export interface IntegrationCatalogItem {
-  provider: string; label: string; category: 'ai' | 'messaging' | 'email' | 'inbox' | 'social' | 'automation'; description: string; badge?: string;
+  provider: string; label: string; category: 'ai' | 'messaging' | 'email' | 'inbox' | 'social' | 'automation' | 'leads'; description: string; badge?: string;
   fields: IntegrationField[]; steps: { text: string; url?: string }[]; presets: IntegrationPreset[]; requirements: string[]; docsUrl?: string;
   multiAccount: boolean; oauth: boolean; accountKeyFrom?: string;
 }
@@ -65,18 +67,23 @@ export interface Integration { id: string; provider: string; accountKey: string;
 export interface Conversation {
   _id: string; channel: 'whatsapp' | 'email'; status: 'open' | 'pending' | 'closed'; mode: 'ai' | 'human';
   customerId: Customer; assignedTo?: { _id: string; fullName: string } | null; lastMessageAt?: string; lastInboundAt?: string;
-  lastMessagePreview?: string; lastDirection?: 'inbound' | 'outbound'; unreadCount: number; escalated?: { reason?: string; at?: string }; summary?: string; intent?: string;
+  lastMessagePreview?: string; lastDirection?: 'inbound' | 'outbound'; unreadCount: number; escalated?: { reason?: string; at?: string; messageId?: string; acknowledgedAt?: string; acknowledgedBy?: string }; summary?: string; intent?: string;
 }
 export interface Message {
   _id: string; conversationId: string; channel: 'whatsapp' | 'email'; direction: 'inbound' | 'outbound'; type: string; body?: string; subject?: string;
   template?: { name: string; language: string }; media?: { link?: string; id?: string; mimeType?: string; caption?: string; filename?: string; transcript?: string; description?: string };
   status: string; error?: { code?: string; message?: string }; source: string; sentBy?: { fullName: string } | null;
   ai?: { confidence?: number; intent?: string; sources?: string[]; draft?: boolean }; createdAt: string;
+  /** The AI could not answer this customer message confidently: highlighted for the team (dashboard only). */
+  needsHuman?: { reason?: string; at?: string };
   customerId?: { _id: string; fullName: string; phone?: string } | string;
 }
-export interface WaTemplate { _id: string; name: string; language: string; category: string; status: string; components: { type: string; text?: string; format?: string; buttons?: { type: string; text: string }[] }[]; bodyVariableCount: number; rejectedReason?: string; lastSyncedAt?: string }
-export interface EmailAccount { id: string; provider: string; accountKey: string; status: string; fromEmail?: string; lastError?: string; webhookUrl: string | null }
-export interface EmailTemplate { _id: string; name: string; subject: string; html: string; text?: string; category: 'marketing' | 'transactional' | 'follow_up'; updatedAt: string }
+/** DELETE /whatsapp/templates/:id: always deleted here; warning says when Meta's copy could not be removed. */
+export interface TemplateDeleteResult { deleted: true; removedFromWhatsApp: boolean; warning?: string }
+
+export interface WaTemplate { _id: string; name: string; language: string; category: string; status: string; /** instant: no review, ready at once, for 24-hour replies. */ source?: 'meta' | 'instant'; components: { type: string; text?: string; format?: string; buttons?: { type: string; text: string; url?: string }[] }[]; bodyVariableCount: number; rejectedReason?: string; lastSyncedAt?: string; providerId?: string; createdBy?: { _id: string; fullName: string } | null; canEdit?: boolean }
+export interface EmailAccount { id: string; provider: string; accountKey: string; status: string; fromEmail?: string; lastError?: string; webhookUrl: string | null; isDefault?: boolean; personal?: boolean }
+export interface EmailTemplate { _id: string; name: string; subject: string; html: string; text?: string; source?: string; design?: 'letter' | 'branded'; banner?: { title?: string; subtitle?: string; imageUrl?: string }; preheader?: string; category: 'marketing' | 'transactional' | 'follow_up'; updatedAt: string; createdBy?: { _id: string; fullName: string } | null; canEdit?: boolean }
 export interface Suppression { _id: string; channel: 'email' | 'whatsapp'; value: string; reason: string; note?: string; createdAt: string }
 export type CampaignStatus = 'draft' | 'pending_approval' | 'changes_requested' | 'rejected' | 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
 export type CampaignAudience = { type: 'all' } | { type: 'segment'; segmentId: string } | { type: 'rules'; rules: RuleSet } | { type: 'customers'; customerIds: string[] };
@@ -93,13 +100,25 @@ export interface Approval {
   comments: { _id: string; userId?: { fullName: string } | null; body: string; at: string }[]; createdAt: string;
 }
 export interface KnowledgeDocument { _id: string; title: string; sourceType: 'file' | 'url' | 'text'; fileName?: string; fileKind?: string; url?: string; status: 'pending' | 'processing' | 'ready' | 'failed'; error?: string; enabled: boolean; tags: string[]; chunkCount: number; charCount: number; processedAt?: string; createdAt: string }
-export interface AiSource { documentId: string; title: string; score: number }
-export interface AiAnswer { interactionId: string; reply: string; intent: string; confidence: number; retrievalScore: number; escalate: boolean; escalationReason?: string; sources: AiSource[]; latencyMs: number }
+export interface AiSource { documentId: string; title: string; score: number; type?: 'knowledge' | 'trained' | 'memory' }
+/** What the AI understood from the customer's message before answering. */
+export interface MessageAnalysis { language?: string; intent?: string; summary?: string; questions: string[]; search: string[]; sentiment?: 'positive' | 'neutral' | 'negative'; urgency?: 'low' | 'normal' | 'high'; needsHuman?: boolean; reason?: string }
+export type AiProviderId = 'openai' | 'gemini' | 'meta_ai' | 'ollama' | 'openai_compatible';
+export type AiChoice = 'auto' | AiProviderId;
+export type AiJob = 'reply' | 'chat' | 'vision' | 'embed' | 'transcribe';
+export interface AiProviders {
+  jobs: Record<AiJob, { provider: AiProviderId; label: string; model: string; source: 'integration' | 'platform' } | null>;
+  available: { provider: AiProviderId; source: 'integration' | 'platform' }[];
+  relearn: { knowledge: number; trained: number; model: string };
+}
+export interface ChatMemoryOverview { enabled: boolean; total: number; embedded: number; max: number; learning: boolean; lastRunAt: string | null; error: string | null }
+export interface ChatMemoryItem { _id: string; channel: 'whatsapp' | 'email'; question: string; answer: string; answeredBy?: { fullName: string } | null; answeredAt: string; used: number }
+export interface AiAnswer { interactionId: string; reply: string; intent: string; confidence: number; retrievalScore: number; escalate: boolean; escalationReason?: string; sources: AiSource[]; latencyMs: number; analysis?: MessageAnalysis }
 export interface AiInteraction { _id: string; kind: string; input?: string; output?: string; intent?: string; confidence?: number; sources: AiSource[]; escalated?: boolean; escalationReason?: string; action?: string; model?: string; latencyMs?: number; feedback?: { rating: 'up' | 'down' }; error?: string; customerId?: { fullName: string } | null; conversationId?: string; createdAt: string }
 export interface AiStats { days: number; interactions: number; autoSent: number; escalated: number; errors: number; escalationRate: number; avgConfidence: number | null; avgLatencyMs: number | null; tokens: { prompt: number; completion: number; embedding: number }; feedback: { up: number; down: number }; topIntents: { _id: string; n: number }[] }
-export type ContentType = 'social_post' | 'whatsapp_message' | 'email_campaign' | 'ad_copy' | 'blog_outline' | 'offer' | 'subject_lines' | 'cta_variants' | 'hashtags';
-export interface ContentVersion { n: number; source: 'ai' | 'human'; title?: string; body?: string; subject?: string; cta?: string; hashtags?: string[]; variants?: string[]; outline?: string[]; notes?: string; instructions?: string; warnings?: string[]; createdBy?: { fullName: string } | null; createdAt: string }
-export interface MarketingContent { _id: string; type: ContentType; title: string; brief: Record<string, string | undefined>; status: 'draft' | 'pending_approval' | 'changes_requested' | 'rejected' | 'approved' | 'used' | 'archived'; versions: ContentVersion[]; currentVersion: number; approvedVersion?: number; approvalId?: string; usedIn: { kind: string; id: string; at: string }[]; createdBy?: { fullName: string } | null; updatedAt: string; createdAt: string }
+export type ContentType = 'social_post' | 'whatsapp_message' | 'email_campaign' | 'ad_copy' | 'blog_post' | 'blog_outline' | 'offer' | 'subject_lines' | 'cta_variants' | 'hashtags';
+export interface ContentVersion { n: number; source: 'ai' | 'human'; title?: string; body?: string; subject?: string; cta?: string; hashtags?: string[]; variants?: string[]; outline?: string[]; notes?: string; instructions?: string; warnings?: string[]; header?: string; footer?: string; buttons?: { type: 'URL' | 'QUICK_REPLY'; text: string; url?: string }[]; metaDescription?: string; slug?: string; createdBy?: { fullName: string } | null; createdAt: string }
+export interface MarketingContent { _id: string; type: ContentType; title: string; brief: Record<string, string | undefined>; status: 'draft' | 'pending_approval' | 'changes_requested' | 'rejected' | 'approved' | 'used' | 'archived'; versions: ContentVersion[]; currentVersion: number; approvedVersion?: number; approvalId?: string; usedIn: { kind: string; id: string; at: string }[]; createdBy?: { fullName: string } | null; canEdit?: boolean; updatedAt: string; createdAt: string }
 export type SocialProvider = 'facebook' | 'instagram' | 'linkedin' | 'tiktok';
 export interface SocialAccount { provider: SocialProvider; accountKey: string; label: string; status: string; tokenExpiresAt?: string; lastError?: string }
 export interface SocialTarget { _id: string; provider: SocialProvider; accountKey: string; accountLabel?: string; status: 'pending' | 'published' | 'failed'; externalId?: string; url?: string; error?: string; publishedAt?: string; metrics?: { likes?: number; comments?: number; shares?: number; updatedAt?: string } }

@@ -9,7 +9,7 @@ import { CampaignModel } from '../src/modules/campaigns/campaign.model';
 import { IntegrationModel } from '../src/modules/integrations/integration.model';
 import { NotificationModel } from '../src/modules/notifications/notification.model';
 import { finalizeRunningCampaigns, releaseHeldMessages } from '../src/modules/campaigns/campaigns.service';
-import { checkEmailContent, checkSenderDomain, dailyCapFor, daysToSend, dnsResolver, WARMUP_SCHEDULE } from '../src/modules/email/deliverability';
+import { checkEmailContent, checkSenderDomain, dailyCapFor, daysToSend, dnsResolver, WARMUP_SCHEDULE } from '../src/modules/email/sending/deliverability';
 import { getQueue, QUEUES } from '../src/queue/queues';
 
 const realFetch = globalThis.fetch;

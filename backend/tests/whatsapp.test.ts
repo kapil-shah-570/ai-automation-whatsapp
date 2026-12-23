@@ -66,12 +66,14 @@ describe('whatsapp integration', () => {
     const stored = await IntegrationModel.findOne({ _id: connect.body.data.integration.id }).select('+credentials').lean();
     expect(stored?.credentials).not.toContain('EAAG');
     const status = await request(app).get('/api/v1/whatsapp/status').set(auth(token));
-    expect(status.body.data.webhook.verifyToken).toHaveLength(32);
+    expect(status.body.data.webhook.verifyToken).toMatch(/••••/); // masked; admins copy it from Settings → WhatsApp
+    const full = (await request(app).post('/api/v1/whatsapp/webhook/token/reveal').set(auth(token))).body.data.verifyToken;
+    expect(full).toHaveLength(32);
   });
 
   it('verifies webhook subscription with the org verify token', async () => {
     const { token } = await setup();
-    const vt = (await request(app).get('/api/v1/whatsapp/status').set(auth(token))).body.data.webhook.verifyToken;
+    const vt = (await request(app).post('/api/v1/whatsapp/webhook/token/reveal').set(auth(token))).body.data.verifyToken;
     const ok = await request(app).get(`/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=${vt}&hub.challenge=abc123`);
     expect(ok.status).toBe(200);
     expect(ok.text).toBe('abc123');
@@ -114,6 +116,21 @@ describe('whatsapp integration', () => {
     await waitFor(async () => (await MessageModel.findById(sent._id).lean())?.status === 'read');
   });
 
+  it('waits out "too many messages per second" (130429) instead of failing the message', async () => {
+    const { token, pnid } = await setup();
+    const from = `9779${Math.floor(1e8 + Math.random() * 8e8)}`;
+    await postHook(inbound(pnid, from, 'Is the shop open today?'));
+    let convoId = '';
+    await waitFor(async () => { const r = await request(app).get('/api/v1/conversations?unread=true').set(auth(token)); convoId = r.body.data?.[0]?._id ?? ''; return !!convoId; });
+    let throttled = 1;
+    sendResponse = () => (throttled-- > 0 ? { status: 400, body: { error: { message: 'Rate limit hit', code: 130429 } } } : { status: 200, body: { messages: [{ id: `wamid.${crypto.randomUUID()}` }] } });
+    const before = graphCalls.filter((c) => c.url.endsWith('/messages')).length;
+    const reply = await request(app).post(`/api/v1/conversations/${convoId}/messages`).set(auth(token)).send({ message: { type: 'text', text: 'Yes, until 8pm.' } });
+    expect(reply.status).toBe(201);
+    await waitFor(async () => (await MessageModel.findById(reply.body.data._id).lean())?.status === 'sent', 20000);
+    expect(graphCalls.filter((c) => c.url.endsWith('/messages')).length - before).toBe(2);
+  }, 25000);
+
   it('enforces the 24h window, idempotency and opt-out keywords', async () => {
     const { token, pnid } = await setup();
     const cust = (await request(app).post('/api/v1/customers').set(auth(token)).send({ fullName: 'No Window', phone: '+12025550199' })).body.data;
@@ -132,6 +149,16 @@ describe('whatsapp integration', () => {
     const afterStop = await request(app).post('/api/v1/whatsapp/send').set(auth(token)).send({ customerId: cust._id, message: { type: 'text', text: 'promo' } });
     expect(afterStop.status).toBe(422);
     expect(afterStop.body.error.details.code).toBe('OPTED_OUT');
+    // The one-time "you have been unsubscribed" confirmation still reaches the customer.
+    await waitFor(async () => !!(await MessageModel.exists({ customerId: cust._id, source: 'system', status: 'sent', body: /unsubscribed/ })));
+    expect(graphCalls.some((c) => c.url.endsWith('/messages') && JSON.stringify(c.body).includes('unsubscribed'))).toBe(true);
+  });
+
+  it('requires the app secret so incoming messages are not silently rejected', async () => {
+    const org = await registerOrg();
+    const r = await request(app).put('/api/v1/integrations/whatsapp').set(auth(org.token)).send({ credentials: { accessToken: 'EAAG-test-token-abcdefghijk' }, config: { phoneNumberId: '123456789', wabaId: '222' } });
+    expect(r.status).toBe(400);
+    expect(r.body.error.message).toMatch(/App secret/);
   });
 
   it('validates templates against synced approvals and fails permanently on provider rejection', async () => {
@@ -152,5 +179,39 @@ describe('whatsapp integration', () => {
     expect(m.error.code).toBe('131026');
     const sentPayload = graphCalls.filter((c) => c.url.endsWith('/messages')).at(-1)!.body as { template: { components: { parameters: { text: string }[] }[] } };
     expect(sentPayload.template.components[0].parameters[0].text).toBe('Tem');
+  });
+});
+
+describe('whatsapp webhook: tenant isolation', () => {
+  const connectWith = async (secret: string) => {
+    const org = await registerOrg();
+    const pnid = String(Math.floor(Math.random() * 1e12));
+    const r = await request(app).put('/api/v1/integrations/whatsapp').set(auth(org.token)).send({ credentials: { accessToken: 'EAAG-test-token-abcdefghijk', appSecret: secret }, config: { phoneNumberId: pnid, wabaId: String(Math.floor(Math.random() * 1e12)) } });
+    expect(r.status).toBe(200);
+    return { ...org, pnid };
+  };
+  const entryFor = (pnid: string, from: string, text: string) => JSON.parse(inbound(pnid, from, text)).entry[0];
+
+  it('refuses a payload signed with one organization\'s secret that carries events for another organization', async () => {
+    const attacker = await connectWith('attacker-own-app-secret');
+    const victim = await connectWith(APP_SECRET);
+    const victimCustomer = `97798${Math.floor(Math.random() * 1e8)}`;
+    const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [entryFor(attacker.pnid, '9779800000001', 'hi'), entryFor(victim.pnid, victimCustomer, 'STOP')] });
+    const signedByAttacker = `sha256=${crypto.createHmac('sha256', 'attacker-own-app-secret').update(body).digest('hex')}`;
+    const r = await request(app).post('/api/v1/webhooks/whatsapp').set('content-type', 'application/json').set('x-hub-signature-256', signedByAttacker).send(body);
+    expect(r.status).toBe(401);
+    await new Promise((res) => setTimeout(res, 800));
+    const victimOrg = (await IntegrationModel.findOne({ provider: 'whatsapp', 'config.phoneNumberId': victim.pnid }).lean())!.organizationId;
+    expect(await MessageModel.countDocuments({ organizationId: victimOrg, direction: 'inbound' })).toBe(0);
+  });
+
+  it('still accepts a multi-entry payload when every organization in it is signed for', async () => {
+    const a = await connectWith(APP_SECRET);
+    const b = await connectWith(APP_SECRET);
+    const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [entryFor(a.pnid, '9779800000002', 'hello a'), entryFor(b.pnid, '9779800000003', 'hello b')] });
+    const r = await postHook(body);
+    expect(r.status).toBe(200);
+    const orgB = (await IntegrationModel.findOne({ provider: 'whatsapp', 'config.phoneNumberId': b.pnid }).lean())!.organizationId;
+    await waitFor(async () => (await MessageModel.countDocuments({ organizationId: orgB, direction: 'inbound' })) === 1);
   });
 });

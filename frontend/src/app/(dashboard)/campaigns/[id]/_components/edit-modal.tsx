@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import { Button, Modal } from '@/components/ui';
-import { CampaignForm, draftFromCampaign, draftToBody, draftValid } from '../../_components/campaign-form';
+import { CampaignForm } from '../../_components/campaign-form';
+import { draftFromCampaign, draftToBody, draftValid } from '../../_lib/campaign-draft';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import type { Campaign } from '@/types/api';

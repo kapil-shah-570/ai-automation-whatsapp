@@ -9,9 +9,9 @@ import type { WaTemplate } from '@/types/api';
 
 export interface TemplateMessage { type: 'template'; template: { name: string; language: string; components?: unknown[] } }
 
-/** Picks an APPROVED template and collects its body variables (supports {{customer.*}} placeholders). */
+/** Picks a usable template (approved by WhatsApp, or instant) and collects its body variables (supports {{customer.*}} placeholders). */
 export const TemplateSender = ({ onSend, sending, submitLabel = 'Send template' }: { onSend: (m: TemplateMessage, t: WaTemplate) => void; sending?: boolean; submitLabel?: string }) => {
-  const q = useQuery({ queryKey: ['wa-templates', 'APPROVED'], queryFn: () => api.get<WaTemplate[]>('/whatsapp/templates?status=APPROVED') });
+  const q = useQuery({ queryKey: ['wa-templates', 'usable'], queryFn: () => api.get<WaTemplate[]>('/whatsapp/templates?usable=true') });
   const [id, setId] = useState('');
   const [params, setParams] = useState<string[]>([]);
   const [mediaUrl, setMediaUrl] = useState('');
@@ -26,10 +26,17 @@ export const TemplateSender = ({ onSend, sending, submitLabel = 'Send template' 
   };
   return (
     <div className="space-y-3">
-      <Field label="Approved template">
+      <Field label="Template" hint={t?.source === 'instant' ? 'Instant template: reaches people who messaged you in the last 24 hours. For everyone else use a template approved by WhatsApp.' : undefined}>
         <Select value={id} onChange={(e) => { setId(e.target.value); const nt = q.data?.find((x) => x._id === e.target.value); setParams(Array(nt?.bodyVariableCount ?? 0).fill('')); }}>
-          <option value="">{q.data?.length ? 'Select a template…' : 'No approved templates (sync on the WhatsApp page)'}</option>
-          {q.data?.map((x) => { const r = templateRequirements(x); return <option key={x._id} value={x._id} disabled={!!r.unsupported}>{x.name} ({x.language}){x.category === 'MARKETING' ? ' · promotion' : ''}{r.headerMedia ? ` · needs ${r.headerMedia}` : ''}{r.unsupported ? ' · not supported' : ''}</option>; })}
+          <option value="">{q.data?.length ? 'Select a template…' : 'No templates yet (create one on the WhatsApp page)'}</option>
+          {([['Approved by WhatsApp: reach anyone', false], ['Instant (no approval): only people who wrote in the last 24 hours', true]] as const).map(([label, instant]) => {
+            const group = q.data?.filter((x) => (x.source === 'instant') === instant) ?? [];
+            return group.length ? (
+              <optgroup key={label} label={label}>
+                {group.map((x) => { const r = templateRequirements(x); return <option key={x._id} value={x._id} disabled={!!r.unsupported}>{x.name} ({x.language}){x.category === 'MARKETING' ? ' · promotion' : ''}{r.headerMedia ? ` · needs ${r.headerMedia}` : ''}{r.unsupported ? ' · not supported' : ''}</option>; })}
+              </optgroup>
+            ) : null;
+          })}
         </Select>
       </Field>
       {t && <TemplatePreview t={t} />}
