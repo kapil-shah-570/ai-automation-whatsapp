@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as c from './auth.controller';
+import * as g from './google.controller';
 import * as v from './auth.validators';
 import { validate } from '../../middleware/validate';
 import { authenticate } from '../../middleware/auth';
@@ -18,6 +19,12 @@ authRouter.post('/register', loginPerIp, strict, validate({ body: v.registerSche
 authRouter.post('/register/verify', loginPerIp, validate({ body: v.verifySignupSchema }), h(c.verifySignup));
 authRouter.post('/register/resend', loginPerIp, validate({ body: v.resendSignupSchema }), h(c.resendSignupCode));
 authRouter.post('/login', loginPerIp, loginPerAccount, strict, validate({ body: v.loginSchema }), h(c.login));
+// Google sign-in: start → Google → callback; new people then finish with their organization and phone.
+authRouter.get('/providers', g.providers);
+authRouter.get('/google', loginPerIp, h(g.googleStart));
+authRouter.get('/google/callback', loginPerIp, h(g.googleCallback));
+authRouter.get('/google/pending', h(g.googlePending));
+authRouter.post('/google/complete', loginPerIp, validate({ body: v.googleSignupSchema }), h(g.googleComplete));
 authRouter.post('/refresh', rateLimit({ windowSec: 60, max: 60, prefix: 'refresh', key: (r) => r.ip ?? '' }), h(c.refresh));
 authRouter.post('/logout', h(c.logout));
 authRouter.post('/logout-all', authenticate, h(c.logoutAll));

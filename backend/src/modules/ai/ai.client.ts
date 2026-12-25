@@ -5,7 +5,7 @@ import { aiAllowPrivateUrls, env } from '../../config/env';
 import { logger } from '../../common/logger';
 import { getIntegration, logIntegration, markIntegrationError } from '../integrations/integrations.service';
 import { OrganizationModel } from '../organizations/organization.model';
-import { AI_PROVIDERS, AUTO_ORDER, PROMPT_JSON_PROVIDERS, PROVIDER_INFO, SLOW_PROVIDERS, type AiChoice, type AiProvider, type AiPurpose } from './ai-providers';
+import { AI_PROVIDERS, AUTO_ORDER, currentGeminiModel, PROMPT_JSON_PROVIDERS, PROVIDER_INFO, SLOW_PROVIDERS, type AiChoice, type AiProvider, type AiPurpose } from './ai-providers';
 
 export type { AiProvider, AiPurpose, AiChoice } from './ai-providers';
 
@@ -14,8 +14,8 @@ export interface AiConfig {
   source: 'integration' | 'platform';
 }
 export class AiProviderError extends AppError {
-  /** quota: the account has no credits or hit its plan limit (waiting a few seconds will not help). */
-  constructor(message: string, public readonly retryable: boolean, public readonly authError = false, public readonly quota = false) { super(502, 'AI_PROVIDER_ERROR', message); }
+  /** modelGone: the chosen model does not exist (any more) at this provider. quota: the account has no credits or hit its plan limit (waiting a few seconds will not help). */
+  constructor(message: string, public readonly retryable: boolean, public readonly authError = false, public readonly quota = false, public readonly modelGone = false) { super(502, 'AI_PROVIDER_ERROR', message); }
 }
 
 /** The account ran out of credits or quota (OpenAI "insufficient_quota", Gemini "RESOURCE_EXHAUSTED" quota, Llama billing). */
@@ -45,10 +45,11 @@ const fromIntegration = async (orgId: string, provider: AiProvider): Promise<AiC
   try {
     const i = await getIntegration<StoredCreds, StoredConfig>(orgId, provider);
     const d = PROVIDER_INFO[provider].platform();
+    const current = (m: string) => (provider === 'gemini' ? currentGeminiModel(m) : m);
     return {
       // Ollama needs no key; a placeholder keeps the rest of the code (and the "skip broken AI" cache) simple.
       provider, apiKey: i.credentials.apiKey || (provider === 'ollama' ? 'ollama' : ''), organization: i.credentials.organization, source: 'integration',
-      chatModel: i.config.chatModel || d.chatModel, embeddingModel: i.config.embeddingModel || d.embeddingModel, transcriptionModel: i.config.transcriptionModel || d.transcriptionModel,
+      chatModel: current(i.config.chatModel || d.chatModel), embeddingModel: i.config.embeddingModel || d.embeddingModel, transcriptionModel: current(i.config.transcriptionModel || d.transcriptionModel),
       baseUrl: ((provider === 'gemini' ? '' : i.config.baseUrl) || PROVIDER_INFO[provider].baseUrl).replace(/\/$/, ''),
     };
   } catch (err) {
@@ -119,7 +120,7 @@ const fail = async (orgId: string, cfg: AiConfig, path: string, status: number, 
   if (quota) {
     throw new AiProviderError(`${label(cfg)} has no credits left (${msg.replace(/\s*Add credits.*$/i, '').trim()}). Add credits to that account, or connect another AI such as Gemini (it has a free tier) on the Connections page.`, false, false, true);
   }
-  throw new AiProviderError(`${label(cfg)}: ${msg}`, status === 429 || status >= 500, auth);
+  throw new AiProviderError(`${label(cfg)}: ${msg}`, status === 429 || status >= 500, auth, false, status === 404);
 };
 
 const call = async <T>(orgId: string, cfg: AiConfig, path: string, body: unknown, timeoutMs = 60_000) => {
@@ -149,7 +150,7 @@ const JSON_ONLY = '\n\nRespond with one valid JSON object only: no markdown, no 
 
 /**
  * Runs a job on one AI; if that AI has no credits or its key is rejected, runs it once more on the next connected AI.
- * With switchOnOutage, a temporary failure (provider down, timeout, rate limit, broken JSON) also moves to the next
+ * With switchOnOutage, a temporary failure (provider down, timeout, rate limit, broken JSON) or a retired model also moves to the next
  * connected AI at once, so a customer is not left waiting for a retry. Not for embeddings: vectors from another
  * model cannot be compared with the stored ones.
  */
@@ -163,7 +164,7 @@ const withFallback = async <T>(orgId: string, purpose: AiPurpose, first: AiConfi
       if (!next || next.provider === first.provider) throw err;
       return run(next);
     }
-    if (!switchOnOutage || !err.retryable || purpose === 'embed') throw err;
+    if (!switchOnOutage || !(err.retryable || err.modelGone) || purpose === 'embed') throw err;
     const { candidates } = await candidatesFor(orgId, purpose).catch(() => ({ candidates: [] as AiConfig[] }));
     const next = candidates.find((c) => c.provider !== first.provider && !isUnusable(orgId, c));
     if (!next) throw err;

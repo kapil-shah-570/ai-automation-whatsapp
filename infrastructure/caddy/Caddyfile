@@ -1,0 +1,31 @@
+# Public entry point of the live server. Caddy gets and renews the HTTPS certificates by itself,
+# as long as both domains point to this server and ports 80 and 443 are open.
+(common) {
+	encode gzip
+	request_body {
+		max_size 30MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# The API is reached directly: live updates are not buffered and webhook signatures see the original body.
+	@api path /api/v1/* /api/webhooks/* /health
+	handle @api {
+		reverse_proxy {$API_UPSTREAM:api:4000}
+	}
+}
+
+{$SITE_DOMAIN} {
+	import common
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:web:3000}
+	}
+}
+
+{$ADMIN_DOMAIN} {
+	import common
+	handle {
+		reverse_proxy {$ADMIN_UPSTREAM:admin:3000}
+	}
+}

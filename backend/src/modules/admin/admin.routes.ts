@@ -6,14 +6,18 @@ import { asyncHandler as h } from '../../common/utils/async-handler';
 import { ok } from '../../common/responses';
 import { audit } from '../audit-logs/audit-logs.service';
 import * as svc from './admin.service';
+import * as signups from './signups.service';
 import * as usage from './usage.service';
 import { SEND_KINDS } from './usage.model';
 import { enqueue, QUEUES } from '../../queue/queues';
 import { platformReport, presenceReport } from './presence.service';
+import { paginationSchema } from '../../common/utils/pagination';
 import { Forbidden } from '../../common/errors';
 
 const oid = z.string().regex(/^[a-f0-9]{24}$/);
 const idParam = z.object({ id: oid });
+
+const activityQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30), before: z.coerce.date().optional(), kind: z.enum(svc.ACTIVITY_KINDS).optional() });
 
 /** Admin control center: everything here needs users:manage (organization admins). */
 export const adminRouter = Router();
@@ -21,7 +25,7 @@ adminRouter.use(authenticate, authorize('users:manage'));
 
 adminRouter.get('/overview', validate({ query: z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }) }), h(async (req, res) => ok(res, await svc.teamOverview(req.auth!.orgId, req.vquery.days))));
 
-adminRouter.get('/users/:id/activity', authorize('audit:read'), validate({ params: idParam, query: z.object({ limit: z.coerce.number().int().min(1).max(100).default(30), before: z.coerce.date().optional() }) }), h(async (req, res) => {
+adminRouter.get('/users/:id/activity', authorize('audit:read'), validate({ params: idParam, query: activityQuery }), h(async (req, res) => {
   ok(res, await svc.userActivity(req.auth!.orgId, req.params.id as string, req.vquery));
 }));
 
@@ -91,6 +95,16 @@ adminRouter.get('/messages/export', validate({ query: messageQuery }), h(async (
 // ---------- who is working, and whose data is whose ----------
 adminRouter.get('/presence', validate({ query: z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }) }), h(async (req, res) => ok(res, await presenceReport(req.auth!.orgId, req.vquery.days))));
 adminRouter.get('/data', h(async (req, res) => ok(res, await svc.dataInventory(req.auth!.orgId))));
+/** Every signup, across organizations: the .env admin and super admins only. */
+const ownerOnly = h(async (req, _res, next) => {
+  if (!req.auth!.platformOwner) throw Forbidden('Only the platform owner can see signups from every organization');
+  next();
+});
+adminRouter.get('/signups', ownerOnly, validate({ query: paginationSchema.extend({ method: z.enum(['email', 'google', 'invitation', 'setup', 'unknown']).optional() }) }), h(async (req, res) => {
+  const r = await signups.listSignups(req.vquery);
+  ok(res, r.items, r.meta);
+}));
+adminRouter.get('/signups/:id/activity', ownerOnly, validate({ params: idParam, query: activityQuery }), h(async (req, res) => ok(res, await signups.signupActivity(req.params.id as string, req.vquery))));
 /** Whole platform (every organization): super admins only. */
 adminRouter.get('/platform', h(async (req, res) => {
   if (req.auth!.role !== 'super_admin') throw Forbidden('Only the platform owner (super admin) can see every organization');

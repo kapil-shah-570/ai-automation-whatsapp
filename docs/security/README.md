@@ -40,6 +40,6 @@ Every query is scoped by `organizationId` from the token, and tests cover cross-
 
 ## Operator checklist
 - Set unique 32-byte `JWT_*_SECRET` values and `ENCRYPTION_KEY`. Rotating `ENCRYPTION_KEY` means integrations must be re-entered.
-- Serve over HTTPS only (enable the TLS block in `infrastructure/nginx/nginx.conf`) and set `NODE_ENV=production`.
+- Serve over HTTPS only and set `NODE_ENV=production`. `docker-compose.prod.yml` does both.
 - Keep `AUTOMATION_ALLOW_PRIVATE_WEBHOOKS=false` unless n8n is self-hosted on a private network.
-- Restrict MongoDB and Redis to the private network and enable auth on both.
+- Keep MongoDB and Redis off the internet. `docker-compose.prod.yml` publishes no ports for them; they have no password, so never add any.

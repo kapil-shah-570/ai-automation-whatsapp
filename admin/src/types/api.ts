@@ -11,6 +11,8 @@ export interface Me {
   organization: { id: string; name: string; slug: string };
   permissions: string[];
   multiTenant: boolean;
+  /** The .env admin or a super admin: sees signups of every organization. */
+  platformOwner?: boolean;
 }
 export interface Task {
   _id: string; title: string; description?: string; type: string; dueAt?: string; status: 'open' | 'done' | 'cancelled';

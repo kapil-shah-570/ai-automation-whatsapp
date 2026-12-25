@@ -5,6 +5,9 @@ import { ChevronRight } from 'lucide-react';
 import { ROUTE_LABELS } from '@/config/navigation';
 import { titleCase } from '@/lib/utils';
 
+/** Sections with no page of their own (only /send/whatsapp and /send/email exist): shown as text, not a link. */
+const NO_PAGE = new Set(['/send']);
+
 export const Breadcrumbs = () => {
   const parts = usePathname().split('/').filter(Boolean);
   return (
@@ -16,7 +19,9 @@ export const Breadcrumbs = () => {
         return (
           <span key={href} className="flex min-w-0 items-center gap-1">
             {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
-            {last ? <span className="truncate font-medium text-default" aria-current="page">{label}</span> : <Link href={href} className="truncate hover:text-default">{label}</Link>}
+            {last ? <span className="truncate font-medium text-default" aria-current="page">{label}</span>
+              : NO_PAGE.has(href) ? <span className="truncate">{label}</span>
+              : <Link href={href} className="truncate hover:text-default">{label}</Link>}
           </span>
         );
       })}

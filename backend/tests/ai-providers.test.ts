@@ -4,7 +4,9 @@ import request from 'supertest';
 import { app, registerOrg, auth } from './helpers';
 import { registerAllJobs } from '../src/jobs';
 import { startWorkers, stopWorkers } from '../src/queue/workers';
-import { parseJson } from '../src/modules/ai/ai.client';
+import { chat, parseJson } from '../src/modules/ai/ai.client';
+import { currentGeminiModel } from '../src/modules/ai/ai-providers';
+import { IntegrationModel } from '../src/modules/integrations/integration.model';
 import { ConversationModel } from '../src/modules/conversations/conversation.model';
 import { MessageModel } from '../src/modules/conversations/message.model';
 import { CustomerModel } from '../src/modules/customers/customer.model';
@@ -61,6 +63,8 @@ beforeAll(async () => {
     if (String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '').includes('outage')) return json(503, { error: { message: 'The server is overloaded. Please try again later.' } });
     if (url.endsWith('/models')) return json(200, { data: [{ id: 'm1' }] });
     if (url.endsWith('/embeddings')) return json(200, { data: (body.input as string[]).map((t, index) => ({ index, embedding: fakeEmbed(t) })), usage: { total_tokens: 3 } });
+    // A model Google has retired for this key.
+    if (body?.model === 'gemini-gone') return json(404, { error: { message: 'This model models/gemini-gone is no longer available.' } });
     if (url.endsWith('/chat/completions')) return chatResponse(url, body);
     return json(404, { error: { message: 'unexpected' } });
   });
@@ -75,9 +79,33 @@ const waitFor = async (fn: () => Promise<boolean>, ms = 20000) => {
   throw new Error('timeout');
 };
 const orgIdOf = async (token: string) => (await request(app).get('/api/v1/auth/me').set(auth(token))).body.data.organization.id as string;
-const connect = (token: string, provider: string, apiKey: string) => request(app).put(`/api/v1/integrations/${provider}`).set(auth(token)).send({ credentials: { apiKey }, config: {} }).expect(200);
+const connect = (token: string, provider: string, apiKey: string, config: Record<string, unknown> = {}) => request(app).put(`/api/v1/integrations/${provider}`).set(auth(token)).send({ credentials: { apiKey }, config }).expect(200);
 const setAi = (token: string, ai: Record<string, unknown>) => request(app).patch('/api/v1/organizations/current').set(auth(token)).send({ settings: { ai } }).expect(200);
 const chatCalls = (from: number) => calls.slice(from).filter((c) => c.url.endsWith('/chat/completions'));
+
+describe('retired models', () => {
+  it('moves saved connections off retired Gemini models', () => {
+    expect(currentGeminiModel('gemini-2.5-flash')).toBe('gemini-3.5-flash-lite');
+    expect(currentGeminiModel('gemini-2.5-pro')).toBe('gemini-3.5-flash');
+    expect(currentGeminiModel('gemini-3.5-flash')).toBe('gemini-3.5-flash');
+    expect(currentGeminiModel('gemini-2.5-flash-image')).toBe('gemini-2.5-flash-image');
+  });
+  it('says so on Save & test, and answers with the next connected AI meanwhile', async () => {
+    const { token } = await registerOrg();
+    const r = await request(app).put('/api/v1/integrations/gemini').set(auth(token)).send({ credentials: { apiKey: 'AIza-test-key-abcdefghijk' }, config: { chatModel: 'gemini-gone' } });
+    expect(r.body.data.test).toMatchObject({ ok: false });
+    expect(r.body.data.test.message).toMatch(/no longer available/);
+    // Retired after it was connected: still marked connected, so it is tried first.
+    await IntegrationModel.updateOne({ organizationId: await orgIdOf(token), provider: 'gemini' }, { status: 'connected' });
+    await connect(token, 'openai_compatible', 'gsk-test-key-abcdefghijk', { baseUrl: 'https://api.groq.com/openai/v1', chatModel: 'llama' });
+    await setAi(token, { provider: 'gemini' });
+    const from = calls.length;
+    const { content, provider } = await chat(await orgIdOf(token), [{ role: 'user', content: 'Hello' }]);
+    expect(content).toBeTruthy();
+    expect(provider).toBe('openai_compatible');
+    expect(chatCalls(from).map((c) => c.body.model)).toEqual(['gemini-gone', 'llama']);
+  });
+});
 
 describe('helpers', () => {
   it('reads JSON wrapped in a code fence or a sentence', () => {
@@ -111,7 +139,7 @@ describe('choosing the AI', () => {
     expect(chats.length).toBe(2); // understand, then answer
     for (const c of chats) {
       expect(c.url.startsWith('https://generativelanguage.googleapis.com/v1beta/openai')).toBe(true);
-      expect(c.body).toMatchObject({ model: 'gemini-2.5-flash', reasoning_effort: 'low', response_format: { type: 'json_object' } });
+      expect(c.body).toMatchObject({ model: 'gemini-3.5-flash-lite', reasoning_effort: 'low', response_format: { type: 'json_object' } });
     }
 
     // Meta AI writes customer replies; everything else stays on Gemini.

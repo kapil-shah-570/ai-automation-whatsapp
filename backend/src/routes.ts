@@ -33,6 +33,7 @@ import { reportsRouter } from './modules/reports/reports.routes';
 import { insightsRouter } from './modules/social-insights/insights.routes';
 import { adminRouter } from './modules/admin/admin.routes';
 import { leadFinderRouter } from './modules/lead-finder/lead-finder.routes';
+import { userActivityRouter } from './modules/user-activity/user-activity.routes';
 import { authenticate } from './middleware/auth';
 import { sseHandler } from './events/realtime';
 
@@ -43,6 +44,7 @@ apiRouter.use('/organizations', organizationsRouter);
 apiRouter.use('/roles', rolesRouter);
 apiRouter.use('/audit-logs', auditLogsRouter);
 apiRouter.use('/admin', adminRouter);
+apiRouter.use('/user-activity', userActivityRouter);
 apiRouter.use('/lead-finder', leadFinderRouter);
 apiRouter.use('/jobs', jobsRouter);
 apiRouter.use('/customers', customersRouter);

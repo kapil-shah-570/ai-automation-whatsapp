@@ -6,17 +6,22 @@ export const password = z
   .regex(/[A-Z]/, 'Include an uppercase letter')
   .regex(/[0-9]/, 'Include a number');
 export const loginSchema = z.object({ email: z.email('Enter a valid email'), password: z.string().min(1, 'Password is required') });
+/** Asked of everyone who signs up, with an email code or with Google. */
+const accountFields = {
+  organizationName: z.string().trim().min(2, 'Organization name is required'),
+  fullName: z.string().trim().min(2, 'Your name is required'),
+  country: z.string().regex(/^[A-Z]{2}$/, 'Choose a country'),
+  phone: z
+    .string()
+    .trim()
+    .min(1, 'Mobile number is required')
+    .refine((v) => /^\+?[\d\s().-]{7,25}$/.test(v) && v.replace(/\D/g, '').length >= 7, 'Enter a valid mobile number with country code'),
+};
+export const googleSignupSchema = z.object(accountFields);
 export const registerSchema = z
   .object({
-    organizationName: z.string().trim().min(2, 'Organization name is required'),
-    fullName: z.string().trim().min(2, 'Your name is required'),
+    ...accountFields,
     email: z.email('Enter a valid email'),
-    country: z.string().regex(/^[A-Z]{2}$/, 'Choose a country'),
-    phone: z
-      .string()
-      .trim()
-      .min(1, 'Mobile number is required')
-      .refine((v) => /^\+?[\d\s().-]{7,25}$/.test(v) && v.replace(/\D/g, '').length >= 7, 'Enter a valid mobile number with country code'),
     password,
     confirmPassword: z.string().min(1, 'Please confirm your password'),
   })

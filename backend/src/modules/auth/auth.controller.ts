@@ -2,14 +2,15 @@ import type { CookieOptions, Request, Response } from 'express';
 import * as svc from './auth.service';
 import { ok, created } from '../../common/responses';
 import { env, isProd } from '../../config/env';
+import { audit } from '../audit-logs/audit-logs.service';
 
 export const REFRESH_COOKIE = 'aba_rt';
-const cookieOpts: CookieOptions = {
+export const refreshCookieOpts: CookieOptions = {
   httpOnly: true, secure: isProd, sameSite: 'lax', path: '/api/v1/auth', maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400_000,
 };
-const client = (req: Request) => ({ ip: req.ip, userAgent: req.get('user-agent')?.slice(0, 300) });
-const sendSession = (res: Response, r: { user: unknown; accessToken: string; refreshToken: string }, status = 200) => {
-  res.cookie(REFRESH_COOKIE, r.refreshToken, cookieOpts);
+export const client = (req: Request) => ({ ip: req.ip, userAgent: req.get('user-agent')?.slice(0, 300) });
+export const sendSession = (res: Response, r: { user: unknown; accessToken: string; refreshToken: string }, status = 200) => {
+  res.cookie(REFRESH_COOKIE, r.refreshToken, refreshCookieOpts);
   return (status === 201 ? created : ok)(res, { user: r.user, accessToken: r.accessToken });
 };
 
@@ -22,22 +23,23 @@ export const refresh = async (req: Request, res: Response) => {
   try {
     sendSession(res, await svc.refresh(req.cookies?.[REFRESH_COOKIE], client(req)));
   } catch (err) {
-    res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+    res.clearCookie(REFRESH_COOKIE, { path: refreshCookieOpts.path });
     throw err;
   }
 };
 export const logout = async (req: Request, res: Response) => {
-  await svc.logout(req.cookies?.[REFRESH_COOKIE]);
-  res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+  await svc.logout(req.cookies?.[REFRESH_COOKIE], client(req));
+  res.clearCookie(REFRESH_COOKIE, { path: refreshCookieOpts.path });
   ok(res, { loggedOut: true });
 };
 export const logoutAll = async (req: Request, res: Response) => {
   await svc.logoutAll(req.auth!.userId);
-  res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+  await audit(req, 'auth.logout_all', 'user', req.auth!.userId);
+  res.clearCookie(REFRESH_COOKIE, { path: refreshCookieOpts.path });
   ok(res, { loggedOut: true });
 };
 export const forgot = async (req: Request, res: Response) => {
-  await svc.forgotPassword(req.body.email);
+  await svc.forgotPassword(req.body.email, client(req));
   ok(res, { message: 'If an account exists for that email, a reset link has been sent.' });
 };
 export const reset = async (req: Request, res: Response) => {
@@ -54,7 +56,8 @@ export const resendVerification = async (req: Request, res: Response) => {
 };
 export const changePassword = async (req: Request, res: Response) => {
   await svc.changePassword(req.auth!.userId, req.body.currentPassword, req.body.newPassword);
-  res.clearCookie(REFRESH_COOKIE, { path: cookieOpts.path });
+  await audit(req, 'auth.password_changed', 'user', req.auth!.userId);
+  res.clearCookie(REFRESH_COOKIE, { path: refreshCookieOpts.path });
   ok(res, { message: 'Password changed. Please sign in again.' });
 };
 export const acceptInvite = async (req: Request, res: Response) => sendSession(res, await svc.acceptInvitation(req.body, client(req)), 201);

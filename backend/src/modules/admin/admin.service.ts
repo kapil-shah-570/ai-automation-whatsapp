@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { UserModel, publicUser } from '../users/user.model';
 import { RefreshTokenModel } from '../auth/refresh-token.model';
 import { AuditLogModel } from '../audit-logs/audit-log.model';
+import { UserActivityModel } from '../user-activity/user-activity.model';
 import { ActivityModel } from '../customers/activity.model';
 import { CustomerModel } from '../customers/customer.model';
 import { MessageModel } from '../conversations/message.model';
@@ -84,23 +85,49 @@ export const teamOverview = async (orgId: string, days = 7) => {
   };
 };
 
-export interface ActivityItem { at: Date; kind: 'action' | 'customer' | 'message'; title: string; detail?: string; link?: string }
+export const ACTIVITY_KINDS = ['action', 'customer', 'message', 'page'] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+export interface ActivityItem { at: Date; kind: ActivityKind; title: string; detail?: string; link?: string; /** Tried, but refused or failed. */ failed?: boolean }
 
-/** One person's timeline: their audited actions, contact-timeline entries and messages they sent, newest first. */
-export const userActivity = async (orgId: string, userId: string, q: { limit: number; before?: Date }) => {
+const AUTH_TITLES: Record<string, string> = {
+  'auth.register': 'Signed up', 'auth.invitation_accepted': 'Joined through an invitation', 'auth.login': 'Signed in', 'auth.login_failed': 'Failed sign-in attempt',
+  'auth.logout': 'Signed out', 'auth.logout_all': 'Signed out of all devices', 'auth.google_linked': 'Linked a Google account',
+  'auth.password_changed': 'Changed password', 'auth.password_reset': 'Reset password', 'auth.password_reset_requested': 'Password reset requested',
+};
+
+/**
+ * One person's timeline, newest first: audited actions, contact entries, messages sent, pages opened and refused attempts.
+ * `hideContents` leaves out customer names, message texts and action details (for viewers outside the organization).
+ */
+export const userActivity = async (orgId: string, userId: string, q: { limit: number; before?: Date; kind?: ActivityKind; hideContents?: boolean }) => {
   const user = await UserModel.findOne({ _id: userId, organizationId: orgId }).lean();
   if (!user) throw NotFound('User');
   const at = q.before ? { createdAt: { $lt: q.before } } : {};
-  const [audits, acts, msgs] = await Promise.all([
-    AuditLogModel.find({ organizationId: orgId, actorId: userId, ...at }).sort({ createdAt: -1 }).limit(q.limit).lean(),
-    ActivityModel.find({ organizationId: orgId, actorId: userId, ...at }).sort({ createdAt: -1 }).limit(q.limit).populate('customerId', 'fullName').lean(),
-    MessageModel.find({ organizationId: orgId, sentBy: userId, direction: 'outbound', ...at }).sort({ createdAt: -1 }).limit(q.limit).select('channel subject body status customerId conversationId createdAt').populate('customerId', 'fullName').lean(),
+  const want = (...kinds: ActivityKind[]) => !q.kind || kinds.includes(q.kind);
+  // Failed sign-ins and reset requests have no actor: they are about this account, not proven to be by this person.
+  const aboutAccount = { organizationId: orgId, resourceType: 'user', resourceId: userId, action: { $in: ['auth.login_failed', 'auth.password_reset_requested'] }, ...at };
+  const [audits, attempts, acts, msgs, recorded] = await Promise.all([
+    want('action') ? AuditLogModel.find({ organizationId: orgId, actorId: userId, ...at }).sort({ createdAt: -1 }).limit(q.limit).lean() : [],
+    want('action') ? AuditLogModel.find(aboutAccount).sort({ createdAt: -1 }).limit(q.limit).lean() : [],
+    want('customer') ? ActivityModel.find({ organizationId: orgId, actorId: userId, ...at }).sort({ createdAt: -1 }).limit(q.limit).populate('customerId', 'fullName').lean() : [],
+    want('message') ? MessageModel.find({ organizationId: orgId, sentBy: userId, direction: 'outbound', ...at }).sort({ createdAt: -1 }).limit(q.limit).select('channel subject body status customerId conversationId createdAt').populate('customerId', 'fullName').lean() : [],
+    want('action', 'page') ? UserActivityModel.find({ organizationId: orgId, userId, ...(q.kind === 'action' || q.kind === 'page' ? { kind: q.kind } : {}), ...at }).sort({ createdAt: -1 }).limit(q.limit).lean() : [],
   ]);
-  const name = (c: unknown) => (c && typeof c === 'object' && 'fullName' in c ? String((c as { fullName: string }).fullName) : undefined);
+  const hide = !!q.hideContents;
+  const name = (c: unknown) => (!hide && c && typeof c === 'object' && 'fullName' in c ? String((c as { fullName: string }).fullName) : undefined);
+  const auditDetail = (a: (typeof audits)[number]) => {
+    if (a.action.startsWith('auth.')) {
+      const m = (a.metadata ?? {}) as { method?: string; reason?: string };
+      return [m.method && `with ${({ google: 'Google', password: 'password', email: 'an email code', setup: 'the server settings' } as Record<string, string>)[m.method] ?? m.method}`, m.reason, a.ip && `IP ${a.ip}`].filter(Boolean).join(' · ');
+    }
+    return [a.resourceType, !hide && a.metadata ? JSON.stringify(a.metadata).slice(0, 200) : ''].filter(Boolean).join(' · ');
+  };
+  // Contact entry titles can hold what was typed (e.g. a task's title), so outsiders see only the type.
   const items: ActivityItem[] = [
-    ...audits.map((a) => ({ at: a.createdAt as Date, kind: 'action' as const, title: a.action.replace(/[._]/g, ' '), detail: [a.resourceType, a.metadata ? JSON.stringify(a.metadata).slice(0, 200) : ''].filter(Boolean).join(' · ') })),
-    ...acts.map((a) => ({ at: a.createdAt as Date, kind: 'customer' as const, title: a.title, detail: [name(a.customerId), a.body?.slice(0, 200)].filter(Boolean).join(' · '), link: a.customerId ? `/customers/${(a.customerId as { _id?: unknown })._id ?? a.customerId}` : undefined })),
-    ...msgs.map((mm) => ({ at: mm.createdAt as Date, kind: 'message' as const, title: `${mm.channel === 'email' ? 'Email' : 'WhatsApp'} sent${name(mm.customerId) ? ` to ${name(mm.customerId)}` : ''} (${mm.status})`, detail: (mm.subject ?? mm.body ?? '').replace(/<[^>]+>/g, ' ').slice(0, 200), link: `/conversations?id=${mm.conversationId}` })),
+    ...[...audits, ...attempts].map((a) => ({ at: a.createdAt as Date, kind: 'action' as const, title: AUTH_TITLES[a.action] ?? a.action.replace(/[._]/g, ' '), detail: auditDetail(a), ...(a.action === 'auth.login_failed' ? { failed: true } : {}) })),
+    ...acts.map((a) => ({ at: a.createdAt as Date, kind: 'customer' as const, title: hide ? `Contact: ${a.type.replace(/_/g, ' ')}` : a.title, detail: hide ? undefined : [name(a.customerId), a.body?.slice(0, 200)].filter(Boolean).join(' · '), link: !hide && a.customerId ? `/customers/${(a.customerId as { _id?: unknown })._id ?? a.customerId}` : undefined })),
+    ...msgs.map((mm) => ({ at: mm.createdAt as Date, kind: 'message' as const, title: `${mm.channel === 'email' ? 'Email' : 'WhatsApp'} sent${name(mm.customerId) ? ` to ${name(mm.customerId)}` : ''} (${mm.status})`, detail: hide ? undefined : (mm.subject ?? mm.body ?? '').replace(/<[^>]+>/g, ' ').slice(0, 200), link: hide ? undefined : `/conversations?id=${mm.conversationId}` })),
+    ...recorded.map((r) => ({ at: r.createdAt as Date, kind: r.kind, title: r.title, detail: r.failed ? `Did not go through (${r.status})` : undefined, ...(r.failed ? { failed: true } : {}) })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, q.limit);
   return { user: publicUser(user), items, nextBefore: items.length === q.limit ? items.at(-1)!.at : null };
 };

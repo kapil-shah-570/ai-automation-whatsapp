@@ -39,6 +39,18 @@ Alternatively, set `RUN_WORKERS_IN_API=true` to run the workers inside the API p
   ```
 The seed is idempotent. Demo customers have consent status "unknown" and are never messaged automatically.
 
+### Continue with Google
+The button is always on the login and signup pages, but works only after you add a Google OAuth client:
+1. In [Google Cloud → Credentials](https://console.cloud.google.com/apis/credentials) create an **OAuth client ID** of type **Web application**.
+2. Add the redirect URI `<APP_URL>/api/v1/auth/google/callback` (local: `http://localhost:3000/api/v1/auth/google/callback`).
+3. Put the ID and secret in `backend/.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart the API.
+
+New people still give their organization name and mobile number. An existing account is linked by email only for Gmail and Google Workspace addresses.
+
+### Signups and activity records
+- The admin app's **Signups** page lists every account on the platform, how it was made, and what the person has and has not done. Only the `ADMIN_EMAIL` account from `backend/.env` (and super admins) can open it. Customer names and message texts of other organizations are left out.
+- **Activity** shows one team member's sign-ins, failed sign-ins, actions, refused attempts, messages and pages opened. Form contents are never recorded. Page and action records are deleted after 365 days; the audit log is kept.
+
 ## Quality checks
 ```bash
 npm run typecheck   # tsc in both apps

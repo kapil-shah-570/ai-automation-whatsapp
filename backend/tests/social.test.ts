@@ -23,8 +23,8 @@ const mockSocial = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async 
   if (url.startsWith('https://graph.facebook.com')) {
     calls.push({ url, method, body: String(init?.body ?? '') });
     if (url.includes('/debug_token')) return json(200, { data: { expires_at: Math.floor(Date.now() / 1000) + 50 * 86400 } });
-    if (/\/v21\.0\/\d+\?fields=id,name/.test(url)) return json(200, { id: '111', name: 'Kathmandu Cafe' });
-    if (/\/v21\.0\/\d+\?fields=id,username/.test(url)) return json(200, { id: '222', username: 'ktmcafe' });
+    if (/\/v\d+\.0\/\d+\?fields=id,name/.test(url)) return json(200, { id: '111', name: 'Kathmandu Cafe' });
+    if (/\/v\d+\.0\/\d+\?fields=id,username/.test(url)) return json(200, { id: '222', username: 'ktmcafe' });
     if (url.endsWith('/feed') && method === 'POST') return fbFeedStatus === 200 ? json(200, { id: `111_${Date.now()}` }) : json(fbFeedStatus, { error: { message: 'Service temporarily unavailable', code: 2 } });
     if (url.endsWith('/photos') && method === 'POST') return json(200, { id: 'photo1', post_id: `111_${Date.now()}` });
     if (url.endsWith('/media') && method === 'POST') return igFail ? json(400, { error: { message: 'Invalid image URL', code: 100 } }) : json(200, { id: 'container1' });

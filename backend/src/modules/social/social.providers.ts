@@ -5,7 +5,7 @@ import { env } from '../../config/env';
 import { SocialApiError, type ClientCtx, type Metrics, type PublishInput, type PublishResult } from './social.types';
 import { registerTikTokProvider, tiktok, TIKTOK_PHOTO, TIKTOK_VIDEO } from './tiktok.provider';
 
-export const GRAPH = 'https://graph.facebook.com/v21.0';
+export const GRAPH = `https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION}`;
 export const LINKEDIN = 'https://api.linkedin.com/rest';
 export const LINKEDIN_VERSION = env.LINKEDIN_API_VERSION;
 export const SOCIAL_PROVIDERS = ['facebook', 'instagram', 'linkedin', 'tiktok'] as const;

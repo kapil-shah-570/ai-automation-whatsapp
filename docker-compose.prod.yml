@@ -1,0 +1,105 @@
+# Live server (e.g. a Hostinger VPS). Steps: docs/deployment/README.md
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Only Caddy (80/443) is reachable from the internet. MongoDB, Redis and the API publish no ports on purpose:
+# Docker opens published ports past the server's firewall, and these databases have no password.
+name: aba-prod
+
+x-backend: &backend
+  image: aba-backend
+  env_file: ./backend/.env
+  environment: &backend-env
+    NODE_ENV: production
+    PORT: "4000"
+    APP_URL: https://${SITE_DOMAIN:?set SITE_DOMAIN in .env}
+    API_PUBLIC_URL: https://${SITE_DOMAIN}
+    CORS_ORIGINS: https://${SITE_DOMAIN},https://${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
+    MONGODB_URI: mongodb://mongo:27017/ai_business_automation?replicaSet=rs0
+    REDIS_URL: redis://redis:6379
+    RUN_WORKERS_IN_API: "false"
+    TRUST_PROXY: "1"
+    UPLOAD_DIR: uploads
+  volumes: [uploads:/app/uploads]
+  depends_on: { mongo: { condition: service_healthy }, redis: { condition: service_healthy } }
+  restart: unless-stopped
+  logging: &logging { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+
+services:
+  mongo:
+    image: mongo:7
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes: [mongo_data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    <<: *backend
+    build: { context: ./backend, dockerfile: ../infrastructure/docker/backend.Dockerfile }
+
+  # Sends messages, runs campaigns, automations and imports. Without it nothing is sent.
+  worker:
+    <<: *backend
+    command: ["node", "dist/worker.js"]
+    healthcheck: { disable: true }   # the image's check is for the API's port
+    depends_on: { api: { condition: service_healthy } }
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: ../infrastructure/docker/frontend.Dockerfile
+      args:
+        BACKEND_URL: http://api:4000
+        NEXT_PUBLIC_CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+        NEXT_PUBLIC_CONTACT_PHONE: ${CONTACT_PHONE:-}
+        NEXT_PUBLIC_CONTACT_ADDRESS: ${CONTACT_ADDRESS:-}
+    depends_on: [api]
+    restart: unless-stopped
+    logging: *logging
+
+  admin:
+    build:
+      context: ./admin
+      dockerfile: ../infrastructure/docker/frontend.Dockerfile
+      args:
+        BACKEND_URL: http://api:4000
+        NEXT_PUBLIC_MAIN_APP_URL: https://${SITE_DOMAIN}
+    depends_on: [api]
+    restart: unless-stopped
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN}
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, admin, api]
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  mongo_data:
+  redis_data:
+  uploads:
+  caddy_data:
+  caddy_config:

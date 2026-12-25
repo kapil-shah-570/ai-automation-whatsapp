@@ -1,19 +1,20 @@
 'use client';
 import Link from 'next/link';
-import { forwardRef, useEffect, useState, type InputHTMLAttributes } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
-import { ArrowLeft, ArrowRight, Building2, Mail, MailCheck, RotateCw, ShieldCheck, User as UserIcon, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Mail, MailCheck, RotateCw, ShieldCheck, User as UserIcon } from 'lucide-react';
+import { GoogleButton } from '@/components/auth/google-button';
 import { Button, Field } from '@/components/ui';
-import { inputBase } from '@/components/ui/input-styles';
 import { ApiError, api, errorMessage } from '@/lib/api-client';
 import { guessDialCountry } from '@/lib/dial-codes';
 import { startSession } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { registerSchema } from '@/schemas/auth';
 import type { User } from '@/types/api';
+import { IconInput } from './_components/icon-input';
 import { PhoneField } from './_components/phone-field';
 import { PasswordInput, PasswordStrength } from './_components/password-input';
 import { CodeInput } from './_components/code-input';
@@ -33,15 +34,6 @@ const Alert = ({ children, tone = 'error' }: { children: React.ReactNode; tone?:
     {children}
   </p>
 );
-
-/** Text box with an icon on the left. Takes the props react-hook-form's register() gives. */
-const IconInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { icon: LucideIcon }>(({ icon: Icon, className, ...p }, ref) => (
-  <div className="relative">
-    <Icon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-    <input ref={ref} className={cn(inputBase, 'h-10 pl-9', className)} {...p} />
-  </div>
-));
-IconInput.displayName = 'IconInput';
 
 function Stepper({ step }: { step: Step }) {
   const at = step === 'details' ? 0 : 1;
@@ -124,6 +116,7 @@ function DetailsStep({ defaults, onSent }: { defaults: Form | null; onSent: (p: 
         <p className="mt-1 text-sm text-muted">Start free in under a minute. You will be the organization administrator.</p>
       </div>
       {error && <Alert>{error}</Alert>}
+      <GoogleButton />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Organization name" error={errors.organizationName?.message} required><IconInput icon={Building2} placeholder="Acme Pvt. Ltd." autoComplete="organization" {...register('organizationName')} /></Field>
         <Field label="Your full name" error={errors.fullName?.message} required><IconInput icon={UserIcon} placeholder="Full name" autoComplete="name" {...register('fullName')} /></Field>

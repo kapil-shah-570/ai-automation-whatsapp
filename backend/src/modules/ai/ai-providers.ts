@@ -35,7 +35,7 @@ export const PROVIDER_INFO: Record<AiProvider, ProviderInfo> = {
     // Google's OpenAI-compatible endpoint (chat, images, embeddings). Voice uses Gemini's own API.
     label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     can: { chat: true, reply: true, vision: true, embed: true, transcribe: true },
-    platform: () => ({ apiKey: env.GEMINI_API_KEY, chatModel: env.GEMINI_CHAT_MODEL, embeddingModel: env.GEMINI_EMBEDDING_MODEL, transcriptionModel: env.GEMINI_TRANSCRIPTION_MODEL, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }),
+    platform: () => ({ apiKey: env.GEMINI_API_KEY, chatModel: currentGeminiModel(env.GEMINI_CHAT_MODEL), embeddingModel: env.GEMINI_EMBEDDING_MODEL, transcriptionModel: currentGeminiModel(env.GEMINI_TRANSCRIPTION_MODEL), baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }),
   },
   meta_ai: {
     // Meta's Llama API, OpenAI-compatible. Llama 4 reads images; there is no embedding or speech model.
@@ -57,6 +57,12 @@ export const PROVIDER_INFO: Record<AiProvider, ProviderInfo> = {
     can: { chat: true, reply: true, vision: false, embed: false, transcribe: false },
     platform: () => ({ apiKey: '', chatModel: '', embeddingModel: '', transcriptionModel: '', baseUrl: '' }),
   },
+};
+
+/** Google closed the Gemini 1.x-2.5 models to new keys. Connections saved with one move to a current model by themselves. */
+export const currentGeminiModel = (model: string) => {
+  const old = /^gemini-(?:1\.5|2\.0|2\.5)-(pro|flash)(?:-lite)?$/.exec(model);
+  return !old ? model : old[1] === 'pro' ? 'gemini-3.5-flash' : 'gemini-3.5-flash-lite';
 };
 
 /** These answer JSON reliably only when asked in the instructions (no response_format support everywhere). */

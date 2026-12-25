@@ -1,13 +1,14 @@
-import { Activity, BarChart3, ClipboardList, Inbox, LayoutDashboard, ScrollText, UserPlus, ListChecks, MapPinned, Send, Users, type LucideIcon } from 'lucide-react';
+import { Activity, BarChart3, ClipboardList, Inbox, LayoutDashboard, ScrollText, UserPlus, UserRoundPlus, ListChecks, MapPinned, Send, Users, type LucideIcon } from 'lucide-react';
 
 /** Admin permission: organization admins and super admins. */
 export const ADMIN_PERMISSION = 'users:manage';
 
-export interface NavItem { href: string; label: string; icon: LucideIcon; /** Shown only to the platform owner (super admin). */ ownerOnly?: boolean }
+export interface NavItem { href: string; label: string; icon: LucideIcon; /** Shown only to super admins. */ ownerOnly?: boolean; /** Shown to the platform owner: the .env admin and super admins. */ platformOwner?: boolean }
 
 /** Side menu of the admin console, in order. */
 export const NAV: NavItem[] = [
   { href: '/', label: 'Overview & team', icon: LayoutDashboard },
+  { href: '/signups', label: 'Signups', icon: UserRoundPlus, platformOwner: true },
   { href: '/people', label: 'People & data', icon: Users },
   { href: '/tasks', label: 'Tasks', icon: ClipboardList },
   { href: '/usage', label: 'Sending & usage', icon: BarChart3 },

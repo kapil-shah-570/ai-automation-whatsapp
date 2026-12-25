@@ -97,11 +97,16 @@ export const upsertIntegration = async (orgId: string, actorId: string, provider
   const creds = credsR.data as Record<string, unknown>;
   const config = configR.data as Record<string, unknown>;
   const result = await def.test(creds, config).catch((e: Error) => ({ ok: false, message: e.message } as const));
+  // Incoming webhooks are routed by this key, so it is only set once the provider accepted the credentials: otherwise
+  // anyone could type another business's phone number ID and receive its messages. A key proven earlier is kept
+  // when a later test fails (an expired token must not lose incoming messages).
+  const key = def.lookupKey?.(config);
+  const lookupKey = key && (result.ok || existing?.lookupKey === key) ? key : undefined;
   const doc = await IntegrationModel.findOneAndUpdate(
     { organizationId: orgId, provider, accountKey },
     {
       organizationId: orgId, provider, accountKey, label: input.label ?? existing?.label, credentials: encryptJson(creds), config: { ...config, ...(result.ok && 'details' in result && result.details ? { verified: result.details } : {}) },
-      lookupKey: def.lookupKey?.(config), tokenExpiresAt: tokenExpiry(result as { details?: Record<string, unknown> }, config), status: result.ok ? 'connected' : 'error', lastTestedAt: new Date(), lastError: result.ok ? null : result.message, connectedBy: actorId,
+      ...(lookupKey ? { lookupKey } : { $unset: { lookupKey: 1 } }), tokenExpiresAt: tokenExpiry(result as { details?: Record<string, unknown> }, config), status: result.ok ? 'connected' : 'error', lastTestedAt: new Date(), lastError: result.ok ? null : result.message, connectedBy: actorId,
     },
     { upsert: true, returnDocument: 'after', runValidators: true },
   ).select('+credentials').lean();
@@ -117,7 +122,7 @@ export const testIntegration = async (orgId: string, provider: Provider, account
   const result = await def.test(integ.credentials, integ.config).catch((e: Error) => ({ ok: false, message: e.message }));
   // Providers with rotating refresh tokens (TikTok) update the credentials object during the test: keep the new token.
   if (JSON.stringify(integ.credentials) !== before) await updateIntegrationCredentials(orgId, provider, accountKey, integ.credentials as Record<string, unknown>);
-  await IntegrationModel.updateOne({ _id: integ.id }, { status: result.ok ? 'connected' : 'error', lastTestedAt: new Date(), lastError: result.ok ? null : result.message });
+  await IntegrationModel.updateOne({ _id: integ.id }, { status: result.ok ? 'connected' : 'error', lastTestedAt: new Date(), lastError: result.ok ? null : result.message, ...(result.ok && def.lookupKey ? { lookupKey: def.lookupKey(integ.config as Record<string, unknown>) } : {}) });
   await logIntegration(orgId, provider, 'test', result.ok, result.message);
   if (!result.ok) {
     await notify({ organizationId: orgId, category: 'integrations', severity: 'error', title: `${def.label} connection test failed`, body: result.message, link: '/integrations', permission: 'integrations:manage', dedupeKey: `integ-fail-${integ.id}-${new Date().toISOString().slice(0, 13)}` });

@@ -54,7 +54,7 @@ export const integrationForEntry = async (entry: any, change?: any) => { // esli
     const byPhone = await findIntegrationByLookup('whatsapp', String(pnid));
     if (byPhone) return byPhone;
   }
-  return entry?.id ? IntegrationModel.findOne({ provider: 'whatsapp', 'config.wabaId': String(entry.id), status: { $ne: 'disconnected' } }).select('+credentials').lean() : null;
+  return entry?.id ? IntegrationModel.findOne({ provider: 'whatsapp', 'config.wabaId': String(entry.id), lookupKey: { $exists: true, $ne: null }, status: { $ne: 'disconnected' } }).select('+credentials').lean() : null;
 };
 
 /**
@@ -217,7 +217,12 @@ export const processWhatsAppWebhook = async (job: Job<{ payload: any }>) => { //
   let handled = 0;
   for (const entry of job.data.payload?.entry ?? []) {
     for (const change of entry.changes ?? []) {
-      if (change.field === 'message_template_status_update') { if (await applyTemplateStatus(change.value ?? {})) handled++; continue; }
+      if (change.field === 'message_template_status_update') {
+        // Only templates of the organization this entry was signed for.
+        const owner = await integrationForEntry(entry, change);
+        if (owner && await applyTemplateStatus(String(owner.organizationId), change.value ?? {})) handled++;
+        continue;
+      }
       if (change.field !== 'messages') continue;
       const v = change.value ?? {};
       const integ = await integrationForEntry(entry, change);

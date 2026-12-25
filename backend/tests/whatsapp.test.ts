@@ -7,6 +7,9 @@ import { startWorkers, stopWorkers } from '../src/queue/workers';
 import { MessageModel } from '../src/modules/conversations/message.model';
 import { CustomerModel } from '../src/modules/customers/customer.model';
 import { IntegrationModel } from '../src/modules/integrations/integration.model';
+import { integrationForEntry } from '../src/modules/webhooks/whatsapp.webhook';
+import { waClient } from '../src/modules/whatsapp/whatsapp.client';
+import { WhatsAppTemplateModel } from '../src/modules/whatsapp/whatsapp-template.model';
 
 const realFetch = globalThis.fetch;
 let sendResponse: () => { status: number; body: unknown } = () => ({ status: 200, body: { messages: [{ id: `wamid.${crypto.randomUUID()}` }] } });
@@ -213,5 +216,38 @@ describe('whatsapp webhook: tenant isolation', () => {
     expect(r.status).toBe(200);
     const orgB = (await IntegrationModel.findOne({ provider: 'whatsapp', 'config.phoneNumberId': b.pnid }).lean())!.organizationId;
     await waitFor(async () => (await MessageModel.countDocuments({ organizationId: orgB, direction: 'inbound' })) === 1);
+  });
+
+  const setTemplate = async (organizationId: string) => (await WhatsAppTemplateModel.create({ organizationId, name: `t${Date.now()}`, language: 'en_US', category: 'UTILITY', status: 'PENDING', providerId: `p${crypto.randomUUID()}`, source: 'meta' }));
+  const orgOf = async (token: string) => (await request(app).get('/api/v1/auth/me').set(auth(token))).body.data.organization.id as string;
+
+  it('does not route a number to an organization that never proved it owns it', async () => {
+    const squatter = await registerOrg();
+    const pnid = String(Math.floor(Math.random() * 1e12));
+    const waba = String(Math.floor(Math.random() * 1e12));
+    const claim = () => request(app).put('/api/v1/integrations/whatsapp').set(auth(squatter.token)).send({ credentials: { accessToken: 'EAAG-made-up-token-abcdefg', appSecret: APP_SECRET }, config: { phoneNumberId: pnid, wabaId: waba } });
+    const spy = vi.spyOn(waClient, 'getPhoneNumber').mockRejectedValue(new Error('Invalid token'));
+    expect((await claim()).body.data.test.ok).toBe(false);
+    spy.mockRestore();
+    const org = await orgOf(squatter.token);
+    expect(await integrationForEntry(entryFor(pnid, '9779800000009', 'private'))).toBeNull();
+    expect(await integrationForEntry({ id: waba })).toBeNull();
+    // Once Meta accepts the token, the same connection starts receiving.
+    await request(app).post('/api/v1/integrations/whatsapp/test').set(auth(squatter.token)).expect(200);
+    expect(String((await integrationForEntry(entryFor(pnid, '9779800000009', 'hi')))?.organizationId)).toBe(org);
+  });
+
+  it('does not let one organization change the review status of another\'s template', async () => {
+    const a = await connectWith('attacker-own-app-secret');
+    const v = await connectWith(APP_SECRET);
+    const t = await setTemplate(await orgOf(v.token));
+    const own = await setTemplate(await orgOf(a.token));
+    const waba = String(((await IntegrationModel.findOne({ provider: 'whatsapp', 'config.phoneNumberId': a.pnid }).lean())!.config as { wabaId: string }).wabaId);
+    const change = (id: unknown) => ({ field: 'message_template_status_update', value: { event: 'REJECTED', message_template_id: id } });
+    const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: waba, changes: [change(t.providerId), change(own.providerId)] }] });
+    const sig = `sha256=${crypto.createHmac('sha256', 'attacker-own-app-secret').update(body).digest('hex')}`;
+    expect((await request(app).post('/api/v1/webhooks/whatsapp').set('content-type', 'application/json').set('x-hub-signature-256', sig).send(body)).status).toBe(200);
+    await waitFor(async () => (await WhatsAppTemplateModel.findById(own._id).lean())!.status === 'REJECTED');
+    expect((await WhatsAppTemplateModel.findById(t._id).lean())!.status).toBe('PENDING');
   });
 });

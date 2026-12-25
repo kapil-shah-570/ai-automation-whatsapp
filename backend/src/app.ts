@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import pinoHttp from 'pino-http';
 import mongoose from 'mongoose';
 import swaggerUi from 'swagger-ui-express';
-import { env } from './config/env';
+import { env, isProd } from './config/env';
 import { logger } from './common/logger';
 import { requestId } from './middleware/request-id';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
@@ -34,7 +34,9 @@ export const createApp = () => {
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { (req as express.Request).rawBody = buf; } }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));
   app.use(cookieParser());
-  app.use(pinoHttp({ logger, customProps: (req) => ({ requestId: (req as express.Request).requestId }), autoLogging: { ignore: (req) => req.url?.startsWith('/health') ?? false } }));
+  // Addresses are logged without the query string: it can hold one-time codes, tokens and search text.
+  const pathOnly = (req: { url?: string; query?: unknown }) => ({ ...req, url: req.url?.split('?')[0], query: undefined });
+  app.use(pinoHttp({ logger, serializers: { req: pathOnly }, customProps: (req) => ({ requestId: (req as express.Request).requestId }), autoLogging: { ignore: (req) => req.url?.startsWith('/health') ?? false } }));
 
   app.get('/health', (_req, res) => res.json({ status: 'ok', uptime: process.uptime() }));
   app.get('/health/ready', async (_req, res) => {
@@ -44,8 +46,9 @@ export const createApp = () => {
     res.status(mongo && redisOk ? 200 : 503).json({ status: mongo && redisOk ? 'ready' : 'degraded', mongo, redis: redisOk });
   });
 
-  app.get('/api/docs.json', (_req, res) => res.json(openApiSpec));
-  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+  // The API reference is for developers: not published on the live site.
+  if (!isProd) app.get('/api/docs.json', (_req, res) => res.json(openApiSpec));
+  if (!isProd) app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
   // Provider webhooks and public hooks have their own per-route limiters (and nginx limits);
   // the per-IP API limit must not throttle e.g. a burst of WhatsApp delivery statuses from Meta.

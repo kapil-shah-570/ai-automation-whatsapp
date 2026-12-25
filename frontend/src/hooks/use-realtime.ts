@@ -23,15 +23,17 @@ const connect = () => {
   let stopped = false;
   let ctrl: AbortController | null = null;
   let delay = 1000;
+  let renewed = false; // one immediate retry per expired token; after that, wait like any other failure
   const run = async () => {
     while (!stopped) {
       ctrl = new AbortController();
       try {
         const token = useAuthStore.getState().accessToken;
         const res = await fetch('/api/v1/realtime/stream', { headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' }, signal: ctrl.signal, cache: 'no-store' });
-        if (res.status === 401) { await refreshAccessToken(); continue; }
+        if (res.status === 401 && !renewed && (await refreshAccessToken())) { renewed = true; continue; }
         if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
         delay = 1000;
+        renewed = false;
         dispatch(REALTIME_CONNECTED, {});
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         let buf = '';

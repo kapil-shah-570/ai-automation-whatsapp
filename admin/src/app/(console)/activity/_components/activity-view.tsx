@@ -14,7 +14,7 @@ export function ActivityView() {
   const q = useAdminOverview();
   return (
     <Card>
-      <CardHeader title="What people did" description="Actions, contact notes and messages sent, newest first." actions={
+      <CardHeader title="What people did" description="Sign-ins, actions, contacts, messages and pages opened, newest first." actions={
         <Select aria-label="Person" className="w-56" value={userId} onChange={(e) => router.replace(e.target.value ? `${pathname}?user=${e.target.value}` : pathname)}>
           <option value="">Choose a person…</option>
           {q.data?.team.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}

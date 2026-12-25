@@ -16,8 +16,17 @@ export interface AdminOverview {
   team: TeamMember[];
 }
 
-export interface ActivityItem { at: string; kind: 'action' | 'customer' | 'message'; title: string; detail?: string; link?: string }
+export type ActivityKind = 'action' | 'customer' | 'message' | 'page';
+export interface ActivityItem { at: string; kind: ActivityKind; title: string; detail?: string; link?: string; /** Tried, but refused or failed. */ failed?: boolean }
 export interface UserActivity { user: User; items: ActivityItem[]; nextBefore: string | null }
+
+export type SignupMethod = 'email' | 'google' | 'invitation' | 'setup';
+export interface Signup {
+  id: string; fullName: string; email: string; phone?: string; role: Role; status: string; emailVerified: boolean;
+  organization: string; method: SignupMethod | null; googleLinked: boolean;
+  createdAt: string; lastLoginAt: string | null; lastSeenAt: string | null; online: boolean;
+  did: { connections: number; contacts: number; messages: number; campaigns: number; actions: number; pages: number };
+}
 
 export interface RolesInfo { roles: { key: Role; label: string; permissions: string[] }[]; assignable: Role[] }
 

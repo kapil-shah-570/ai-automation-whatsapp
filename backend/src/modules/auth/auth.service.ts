@@ -14,7 +14,8 @@ import { recordAudit } from '../audit-logs/audit-logs.service';
 import { ROLE_PERMISSIONS, type Role } from '../permissions/permissions';
 import { withOptionalTransaction } from '../../database/mongo';
 import { PendingSignupModel } from './pending-signup.model';
-import type { RegisterInput } from './auth.validators';
+import type { GoogleSignupInput, RegisterInput } from './auth.validators';
+import type { GoogleProfile } from './google-oauth';
 
 const BCRYPT_ROUNDS = 12;
 interface ClientInfo { ip?: string; userAgent?: string }
@@ -39,7 +40,7 @@ const sendVerification = async (user: { _id: unknown; email: string; fullName: s
   await sendSystemEmail(user.email, 'Verify your email', `<p>Hi ${user.fullName},</p><p>Please verify your email: <a href="${link}">${link}</a></p>`, `Verify your email: ${link}`);
 };
 
-type NewAccount = { organizationName: string; fullName: string; email: string; passwordHash: string; phone?: string; timezone?: string; emailVerified?: boolean };
+type NewAccount = { signupMethod: 'email' | 'google' | 'setup'; googleId?: string; organizationName: string; fullName: string; email: string; passwordHash?: string; phone?: string; timezone?: string; emailVerified?: boolean };
 
 const assertSignupOpen = async (email: string) => {
   if (!env.MULTI_TENANT && (await OrganizationModel.estimatedDocumentCount()) > 0) {
@@ -57,13 +58,13 @@ const createAccount = async (input: NewAccount, client: ClientInfo) => {
     if (await OrganizationModel.exists({ slug })) slug = `${slug}-${randomToken(3)}`;
     const [org] = await OrganizationModel.create([{ name: input.organizationName, slug, ...(input.timezone ? { settings: { timezone: input.timezone } } : {}) }], { session });
     const [user] = await UserModel.create(
-      [{ organizationId: org._id, email: input.email, fullName: input.fullName, phone: input.phone, passwordHash: input.passwordHash, emailVerified: !!input.emailVerified, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
+      [{ organizationId: org._id, email: input.email, fullName: input.fullName, phone: input.phone, passwordHash: input.passwordHash, googleId: input.googleId, signupMethod: input.signupMethod, ...(input.signupMethod === 'setup' ? {} : { lastLoginAt: new Date() }), emailVerified: !!input.emailVerified, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
       { session },
     );
     return { org, user };
   });
   if (!input.emailVerified) await sendVerification(user);
-  await recordAudit({ orgId: String(org._id), actorId: String(user._id), actorEmail: user.email, action: 'auth.register', resourceType: 'organization', resourceId: String(org._id), ip: client.ip });
+  await recordAudit({ orgId: String(org._id), actorId: String(user._id), actorEmail: user.email, action: 'auth.register', resourceType: 'organization', resourceId: String(org._id), metadata: { method: input.signupMethod, organization: org.name }, ip: client.ip });
   return { user: publicUser(user.toObject()), ...(await issueTokens(user, client)) };
 };
 
@@ -71,7 +72,7 @@ const createAccount = async (input: NewAccount, client: ClientInfo) => {
 export const register = async (input: { organizationName: string; fullName: string; email: string; password: string; timezone?: string; phone?: string }, client: ClientInfo) => {
   await assertSignupOpen(input.email);
   const { password, ...rest } = input;
-  return createAccount({ ...rest, passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) }, client);
+  return createAccount({ ...rest, signupMethod: 'setup', passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) }, client);
 };
 
 // ---------- Public signup with an email code ----------
@@ -149,7 +150,7 @@ export const verifySignup = async (input: { signupToken: string; code: string },
   // One use: whoever removes the pending record first creates the account (a double click cannot create two).
   const claimed = await PendingSignupModel.findOneAndDelete({ _id: p._id, tokenHash: p.tokenHash });
   if (!claimed) throw BadRequest('This signup was already completed. Please sign in.');
-  return createAccount({ organizationName: p.organizationName, fullName: p.fullName, email: p.email, passwordHash: p.passwordHash, phone: p.phone, timezone: p.timezone ?? undefined, emailVerified: true }, client);
+  return createAccount({ signupMethod: 'email', organizationName: p.organizationName, fullName: p.fullName, email: p.email, passwordHash: p.passwordHash, phone: p.phone, timezone: p.timezone ?? undefined, emailVerified: true }, client);
 };
 
 /** Sends a new code for a signup in progress (waits a minute between codes, at most 5 per hour). */
@@ -167,16 +168,65 @@ export const resendSignupCode = async (signupToken: string) => {
   return { email: p.email, codeExpiresAt: new Date(now + SIGNUP_CODE_TTL_MS), resendAfterSec: SIGNUP_RESEND_WAIT_MS / 1000 };
 };
 
+/** Marks the sign-in, records it and starts the session. */
+const signIn = async (user: InstanceType<typeof UserModel>, method: 'password' | 'google', client: ClientInfo) => {
+  user.lastLoginAt = new Date();
+  await user.save();
+  await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.login', resourceType: 'user', resourceId: String(user._id), metadata: { method }, ip: client.ip });
+  return { user: publicUser(user.toObject()), ...(await issueTokens(user, client)) };
+};
+
+/** No actor: whoever tried is not proven to be this person. Not awaited, so the reply time does not reveal that the account exists. */
+const recordFailedLogin = (user: { _id: unknown; organizationId: unknown; email: string }, reason: string, client: ClientInfo) => {
+  void recordAudit({ orgId: String(user.organizationId), actorEmail: user.email, action: 'auth.login_failed', resourceType: 'user', resourceId: String(user._id), metadata: { reason }, ip: client.ip });
+};
+
+const googleError = (reason: string, message: string) => new AppError(403, `GOOGLE_${reason}`, message);
+
+/**
+ * Signs in someone Google has identified. Returns null when they have no account yet.
+ * An existing account with the same email is linked, with two guards against account takeover:
+ * - Google must run that mailbox itself (Gmail / Workspace). For other addresses Google only checked it once, long ago.
+ * - If nobody ever proved they own the account's email, its old password and sessions may be a stranger's: they are removed.
+ */
+export const googleLogin = async (g: GoogleProfile, client: ClientInfo) => {
+  if (!g.emailVerified) throw googleError('UNVERIFIED', 'Google has not verified this email address');
+  let user = await UserModel.findOne({ googleId: g.googleId });
+  if (!user) {
+    user = await UserModel.findOne({ email: g.email });
+    if (!user) {
+      if (await InvitationModel.exists({ email: g.email, acceptedAt: null, revokedAt: null, expiresAt: { $gt: new Date() } })) throw googleError('INVITED', 'Open the link in your invitation email to join your team');
+      await assertSignupOpen(g.email).catch(() => { throw googleError('CLOSED', 'Public registration is closed'); });
+      return null;
+    }
+    if (user.status !== 'active') { recordFailedLogin(user, 'account disabled', client); throw googleError('DISABLED', 'This account has been disabled'); }
+    if (user.googleId || !g.authoritative) { recordFailedLogin(user, 'google account not linked', client); throw googleError('USE_PASSWORD', 'Sign in with your password'); }
+    if (!user.emailVerified) {
+      user.set({ passwordHash: undefined, passwordResetTokenHash: undefined, passwordResetExpires: undefined, emailVerifyTokenHash: undefined, sessionsRevokedAt: revokedNow(), emailVerified: true });
+      await logoutAll(String(user._id));
+    }
+    user.googleId = g.googleId;
+    await user.save();
+    await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.google_linked', resourceType: 'user', resourceId: String(user._id), ip: client.ip });
+  }
+  if (user.status !== 'active') { recordFailedLogin(user, 'account disabled', client); throw googleError('DISABLED', 'This account has been disabled'); }
+  return signIn(user, 'google', client);
+};
+
+/** Creates the account of someone who came from Google, once they gave their organization and phone. */
+export const googleSignup = (g: GoogleProfile, input: GoogleSignupInput, client: ClientInfo) =>
+  createAccount({ ...input, signupMethod: 'google', googleId: g.googleId, email: g.email, emailVerified: true }, client);
+
 export const login = async (email: string, password: string, client: ClientInfo) => {
   const user = await UserModel.findOne({ email }).select('+passwordHash');
   // Constant-ish time: always run bcrypt.
   const valid = await bcrypt.compare(password, user?.passwordHash ?? '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva');
-  if (!user || !valid) throw Unauthorized('Invalid email or password');
-  if (user.status !== 'active') throw Forbidden('This account has been disabled');
-  user.lastLoginAt = new Date();
-  await user.save();
-  await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.login', resourceType: 'user', resourceId: String(user._id), ip: client.ip });
-  return { user: publicUser(user.toObject()), ...(await issueTokens(user, client)) };
+  if (!user || !valid) {
+    if (user) recordFailedLogin(user, 'wrong password', client);
+    throw Unauthorized('Invalid email or password');
+  }
+  if (user.status !== 'active') { recordFailedLogin(user, 'account disabled', client); throw Forbidden('This account has been disabled'); }
+  return signIn(user, 'password', client);
 };
 
 /** Rotates refresh tokens; reuse of a rotated token revokes the entire family. */
@@ -207,8 +257,11 @@ export const refresh = async (token: string | undefined, client: ClientInfo) => 
   return { user: publicUser(user.toObject()), ...tokens };
 };
 
-export const logout = async (token: string | undefined) => {
-  if (token) await RefreshTokenModel.updateOne({ tokenHash: sha256(token), revokedAt: null }, { revokedAt: new Date() });
+export const logout = async (token: string | undefined, client: ClientInfo) => {
+  if (!token) return;
+  const t = await RefreshTokenModel.findOneAndUpdate({ tokenHash: sha256(token), revokedAt: null }, { revokedAt: new Date() }).lean();
+  const user = t && await UserModel.findById(t.userId).select('organizationId email').lean();
+  if (user) await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.logout', resourceType: 'user', resourceId: String(user._id), ip: client.ip });
 };
 
 export const logoutAll = async (userId: string) => {
@@ -218,13 +271,15 @@ export const logoutAll = async (userId: string) => {
 /** Revocation time rounded down to the second: token "iat" is in seconds, so a new login right after is not caught by it. */
 const revokedNow = () => new Date(Math.floor(Date.now() / 1000) * 1000);
 
-export const forgotPassword = async (email: string) => {
+export const forgotPassword = async (email: string, client: ClientInfo) => {
   const user = await UserModel.findOne({ email, status: 'active' });
   if (!user) return; // do not reveal account existence
   const token = randomToken();
   user.passwordResetTokenHash = sha256(token);
   user.passwordResetExpires = new Date(Date.now() + 60 * 60_000);
   await user.save();
+  // No actor: anyone can ask for a reset of any address.
+  void recordAudit({ orgId: String(user.organizationId), actorEmail: user.email, action: 'auth.password_reset_requested', resourceType: 'user', resourceId: String(user._id), ip: client.ip });
   const link = `${env.APP_URL}/reset-password?token=${token}`;
   await sendSystemEmail(user.email, 'Reset your password', `<p>Reset your password (valid 1 hour): <a href="${link}">${link}</a></p>`, `Reset your password: ${link}`);
 };
@@ -253,6 +308,7 @@ export const resendVerification = async (userId: string) => {
 
 export const changePassword = async (userId: string, current: string, next: string) => {
   const user = await UserModel.findById(userId).select('+passwordHash');
+  if (user && !user.passwordHash) throw BadRequest('You sign in with Google and have no password yet. Sign out and use "Forgot password?" to set one.');
   if (!user || !(await bcrypt.compare(current, user.passwordHash ?? ''))) throw BadRequest('Current password is incorrect');
   user.passwordHash = await bcrypt.hash(next, BCRYPT_ROUNDS);
   user.sessionsRevokedAt = revokedNow();
@@ -266,7 +322,7 @@ export const acceptInvitation = async (input: { token: string; fullName: string;
   if (await UserModel.exists({ email: inv.email })) throw Conflict('An account with this email already exists');
   const user = await UserModel.create({
     organizationId: inv.organizationId, email: inv.email, fullName: input.fullName,
-    passwordHash: await bcrypt.hash(input.password, BCRYPT_ROUNDS), role: inv.role, emailVerified: true,
+    passwordHash: await bcrypt.hash(input.password, BCRYPT_ROUNDS), role: inv.role, emailVerified: true, signupMethod: 'invitation', lastLoginAt: new Date(),
   });
   inv.acceptedAt = new Date();
   await inv.save();
@@ -282,5 +338,6 @@ export const me = async (userId: string, orgId: string) => {
     organization: { id: String(org._id), name: org.name, slug: org.slug, settings: org.settings },
     permissions: ROLE_PERMISSIONS[user.role as Role],
     multiTenant: env.MULTI_TENANT,
+    platformOwner: user.role === 'super_admin' || !!user.platformOwner,
   };
 };

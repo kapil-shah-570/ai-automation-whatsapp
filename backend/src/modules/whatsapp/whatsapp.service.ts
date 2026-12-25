@@ -478,11 +478,11 @@ export const deleteTemplate = async (orgId: string, id: string): Promise<Templat
 };
 
 /** Meta's template review events (webhook field message_template_status_update). */
-export const applyTemplateStatus = async (v: { event?: string; message_template_id?: string | number; reason?: string | null }) => {
+export const applyTemplateStatus = async (organizationId: string, v: { event?: string; message_template_id?: string | number; reason?: string | null }) => {
   if (!v.message_template_id || !v.event) return false;
   const status = String(v.event).toUpperCase();
   const r = await WhatsAppTemplateModel.updateOne(
-    { providerId: String(v.message_template_id) },
+    { organizationId, providerId: String(v.message_template_id) },
     { $set: { status, rejectedReason: status === 'REJECTED' && v.reason && v.reason !== 'NONE' ? v.reason : undefined, lastSyncedAt: new Date() } },
   );
   return r.matchedCount > 0;

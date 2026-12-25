@@ -10,17 +10,20 @@ export class ApiError extends Error {
 const BASE = '/api/v1';
 let refreshing: Promise<string | null> | null = null;
 
-/** Single-flight refresh using the httpOnly cookie. */
+/**
+ * Single-flight refresh using the httpOnly cookie. Null = the session is over. Throws when the server could not answer
+ * (restarting, busy, offline): the session may still be fine, so nobody is signed out for that.
+ */
 export const refreshAccessToken = (): Promise<string | null> => {
   refreshing ??= fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' })
     .then(async (r) => {
-      if (!r.ok) return null;
+      if (r.status === 401 || r.status === 403) return null;
+      if (!r.ok) throw new ApiError(r.status, 'SESSION_CHECK_FAILED', 'The server is busy. Please try again in a moment.');
       const body = (await r.json()) as ApiEnvelope<{ accessToken: string }>;
       const t = body.data?.accessToken ?? null;
       useAuthStore.getState().setToken(t);
       return t;
     })
-    .catch(() => null)
     .finally(() => {
       refreshing = null;
     });
@@ -78,7 +81,7 @@ export const uploadWithProgress = <T>(path: string, form: FormData, onProgress?:
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.round((e.loaded / e.total) * 100));
     xhr.onload = async () => {
       if (xhr.status === 401 && !retried) {
-        const t = await refreshAccessToken();
+        const t = await refreshAccessToken().catch(() => null);
         if (t) return uploadWithProgress<T>(path, form, onProgress, true).then(resolve, reject);
       }
       try {

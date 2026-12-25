@@ -87,7 +87,7 @@ export const registerN8nProvider = () =>
       try {
         const u = await assertPublicUrl(String((cfg as { baseUrl: string }).baseUrl), env.AUTOMATION_ALLOW_PRIVATE_WEBHOOKS);
         // Reachability only: n8n answers unknown webhook paths with 404, which still proves the host is n8n-reachable.
-        const res = await fetch(u.toString(), { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+        const res = await fetch(u.toString(), { ...publicFetchInit(env.AUTOMATION_ALLOW_PRIVATE_WEBHOOKS), method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
         return { ok: res.status < 500, message: res.status < 500 ? `Reachable (HTTP ${res.status}). Calls are sent to <base URL>/<step path>.` : `n8n responded HTTP ${res.status}` };
       } catch (err) {
         return { ok: false, message: `Not reachable: ${(err as Error).message}` };

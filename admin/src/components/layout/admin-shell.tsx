@@ -14,7 +14,7 @@ export const AdminShell = ({ children }: { children: ReactNode }) => {
   const pathname = usePathname();
   const me = useAuthStore((s) => s.me);
   const isAdmin = !!me?.permissions.includes(ADMIN_PERMISSION);
-  const nav = NAV.filter((i) => !i.ownerOnly || me?.user.role === 'super_admin');
+  const nav = NAV.filter((i) => (!i.ownerOnly || me?.user.role === 'super_admin') && (!i.platformOwner || me?.platformOwner));
 
   return (
     <div className="flex min-h-screen bg-app">

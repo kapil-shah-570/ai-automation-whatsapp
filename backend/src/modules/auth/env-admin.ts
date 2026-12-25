@@ -18,6 +18,17 @@ const PLACEHOLDERS = ['ChangeMe-Strong-Passw0rd', 'change-me'];
  * Changing ADMIN_PASSWORD and restarting therefore resets the password and signs the account out everywhere.
  */
 export const ensureEnvAdmin = async () => {
+  const r = await syncEnvAdmin();
+  // Whoever holds the server's .env owns the platform: that account may see every signup in the admin app.
+  // Tied to the account set up here, not to the email alone, so nobody gets it by signing up with the address.
+  const email = env.ADMIN_EMAIL.trim().toLowerCase();
+  const ready = !('skipped' in r);
+  await UserModel.updateMany({ platformOwner: true, ...(ready ? { email: { $ne: email } } : {}) }, { $unset: { platformOwner: 1 } });
+  if (ready) await UserModel.updateOne({ email }, { $set: { platformOwner: true } });
+  return r;
+};
+
+const syncEnvAdmin = async () => {
   const email = env.ADMIN_EMAIL.trim().toLowerCase();
   const password = env.ADMIN_PASSWORD;
   if (!email || !password) return { skipped: 'not configured' };
@@ -35,7 +46,7 @@ export const ensureEnvAdmin = async () => {
     let orgId: string;
     if (org) {
       const created = await UserModel.create({
-        organizationId: org._id, email, fullName: env.ADMIN_NAME, passwordHash: await bcrypt.hash(password, 12), role: 'org_admin', emailVerified: true,
+        organizationId: org._id, email, fullName: env.ADMIN_NAME, passwordHash: await bcrypt.hash(password, 12), role: 'org_admin', emailVerified: true, signupMethod: 'setup',
       });
       userId = String(created._id);
       orgId = String(org._id);

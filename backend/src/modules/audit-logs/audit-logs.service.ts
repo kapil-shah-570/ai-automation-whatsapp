@@ -24,11 +24,13 @@ export const recordAudit = async (input: AuditInput) => {
 };
 
 /** Convenience for controllers. */
-export const audit = (req: Request, action: string, resourceType: string, resourceId?: string, metadata?: Record<string, unknown>) =>
-  recordAudit({
+export const audit = (req: Request, action: string, resourceType: string, resourceId?: string, metadata?: Record<string, unknown>) => {
+  req.audited = true;
+  return recordAudit({
     orgId: req.auth!.orgId, actorId: req.auth!.userId, actorEmail: req.auth!.email,
     action, resourceType, resourceId, metadata, ip: req.ip, requestId: req.requestId,
   });
+};
 
 export const listAuditLogs = async (orgId: string, q: { page: number; limit: number; action?: string; resourceType?: string; actorId?: string; search?: string; from?: Date; to?: Date }) => {
   const filter: Record<string, unknown> = { organizationId: orgId };

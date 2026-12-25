@@ -39,9 +39,9 @@ const schema = z.object({
   OPENAI_TRANSCRIPTION_MODEL: z.string().default('whisper-1'),
   /** Google Gemini (optional). Used when chosen in AI settings, or when it is the only AI key. */
   GEMINI_API_KEY: z.string().optional().default(''),
-  GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
-  GEMINI_TRANSCRIPTION_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_TRANSCRIPTION_MODEL: z.string().default('gemini-3.5-flash-lite'),
   /** Meta AI: Meta's Llama API (optional, OpenAI-compatible). Writes replies; it has no knowledge-search or voice model. */
   META_AI_API_KEY: z.string().optional().default(''),
   META_AI_CHAT_MODEL: z.string().default('Llama-4-Maverick-17B-128E-Instruct-FP8'),
@@ -62,10 +62,14 @@ const schema = z.object({
   AI_ALLOW_PRIVATE_URLS: z.enum(['true', 'false']).optional(),
   /** Lets organizations use mail servers (SMTP / IMAP) on private network addresses. Default: allowed outside production only. */
   MAIL_ALLOW_PRIVATE_HOSTS: z.enum(['true', 'false']).optional(),
-  WHATSAPP_GRAPH_VERSION: z.string().default('v21.0'),
+  /** Meta Graph API version, for WhatsApp, Facebook and Instagram. Meta removes each version about two years after release. */
+  WHATSAPP_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v25.0'),
   WHATSAPP_APP_SECRET: z.string().optional().default(''),
   /** Platform verify token for the WhatsApp webhook (WHATSAPP_VERIFY_TOKEN works too). Each organization also has its own. */
   WHATSAPP_WEBHOOK_VERIFY_TOKEN: z.string().optional().default(''),
+  /** "Continue with Google" on the login and signup pages. Both empty = the button says it is not available. */
+  GOOGLE_CLIENT_ID: z.string().trim().optional().default(''),
+  GOOGLE_CLIENT_SECRET: z.string().trim().optional().default(''),
   META_APP_ID: z.string().optional().default(''),
   META_APP_SECRET: z.string().optional().default(''),
   LINKEDIN_CLIENT_ID: z.string().optional().default(''),
@@ -86,6 +90,19 @@ if (!parsed.success) {
    
   console.error('Invalid environment configuration:', z.treeifyError(parsed.error));
   process.exit(1);
+}
+
+// The example values are public (they are in the repository): with them anyone could forge a login or read stored keys.
+if (parsed.data.NODE_ENV === 'production') {
+  const e = parsed.data;
+  const bad = [
+    ...(['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const).filter((k) => /change-me/i.test(e[k])),
+    ...(/^(.)\1+$/.test(e.ENCRYPTION_KEY) ? ['ENCRYPTION_KEY'] : []),
+  ];
+  if (bad.length) {
+    console.error(`Refusing to start in production with example secrets: ${bad.join(', ')}. Generate each with: openssl rand -hex 32`);
+    process.exit(1);
+  }
 }
 
 export const env = parsed.data;

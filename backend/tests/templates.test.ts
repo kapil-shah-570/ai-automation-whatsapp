@@ -180,7 +180,7 @@ describe('templates: no approval, creators edit and delete their own', () => {
     await request(app).post('/api/v1/whatsapp/templates').set(auth(admin.token)).send({ name, language: 'en_US', category: 'UTILITY', bodyText: 'Hello' }).expect(201);
     const t = await WhatsAppTemplateModel.findOne({ name }).lean();
     await WhatsAppTemplateModel.updateOne({ _id: t!._id }, { status: 'PENDING' });
-    expect(await applyTemplateStatus({ event: 'APPROVED', message_template_id: t!.providerId!, reason: 'NONE' })).toBe(true);
+    expect(await applyTemplateStatus(String(t!.organizationId), { event: 'APPROVED', message_template_id: t!.providerId!, reason: 'NONE' })).toBe(true);
     expect((await WhatsAppTemplateModel.findById(t!._id).lean())!.status).toBe('APPROVED');
   });
 

@@ -7,6 +7,12 @@ const userSchema = new Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     fullName: { type: String, required: true, trim: true, maxlength: 120 },
     passwordHash: { type: String, select: false },
+    /** Google account linked to this person (Google's permanent id, not the email). */
+    googleId: String,
+    /** How the account was made. Missing on accounts older than this field. */
+    signupMethod: { type: String, enum: ['email', 'google', 'invitation', 'setup'] },
+    /** Set only for the .env admin (see env-admin.ts). */
+    platformOwner: { type: Boolean },
     role: { type: String, enum: ROLES, default: 'employee' },
     status: { type: String, enum: ['active', 'disabled'], default: 'active', index: true },
     emailVerified: { type: Boolean, default: false },
@@ -36,6 +42,8 @@ const userSchema = new Schema(
   { timestamps: true },
 );
 userSchema.index({ organizationId: 1, role: 1 });
+userSchema.index({ googleId: 1 }, { unique: true, partialFilterExpression: { googleId: { $type: 'string' } } });
+userSchema.index({ createdAt: -1 });
 
 export type User = InferSchemaType<typeof userSchema>;
 export const UserModel = model('User', userSchema);
@@ -48,6 +56,7 @@ export const publicUser = (u: Record<string, any>) => ({ // eslint-disable-line 
   role: u.role,
   status: u.status,
   emailVerified: u.emailVerified,
+  signupMethod: u.signupMethod,
   phone: u.phone,
   jobTitle: u.jobTitle,
   lastLoginAt: u.lastLoginAt,
