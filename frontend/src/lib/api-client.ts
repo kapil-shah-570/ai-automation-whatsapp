@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/auth-store';
+import { idleMs } from '@/lib/activity';
 import type { ApiEnvelope, PageMeta } from '@/types/api';
 
 export class ApiError extends Error {
@@ -13,9 +14,10 @@ let refreshing: Promise<string | null> | null = null;
 /**
  * Single-flight refresh using the httpOnly cookie. Null = the session is over. Throws when the server could not answer
  * (restarting, busy, offline): the session may still be fine, so nobody is signed out for that.
+ * idle: time since the person last did something; the server ends sessions that are not used.
  */
-export const refreshAccessToken = (): Promise<string | null> => {
-  refreshing ??= fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' })
+export const refreshAccessToken = (idle = idleMs()): Promise<string | null> => {
+  refreshing ??= fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idleMs: idle }) })
     .then(async (r) => {
       if (r.status === 401 || r.status === 403) return null;
       if (!r.ok) throw new ApiError(r.status, 'SESSION_CHECK_FAILED', 'The server is busy. Please try again in a moment.');

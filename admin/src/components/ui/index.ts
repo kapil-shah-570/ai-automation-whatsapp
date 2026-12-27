@@ -3,6 +3,7 @@ export * from './button';
 export * from './spinner';
 export * from './page-loader';
 export * from './input';
+export * from './password-input';
 export * from './textarea';
 export * from './select';
 export * from './checkbox';

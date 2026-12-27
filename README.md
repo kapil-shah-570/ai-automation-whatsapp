@@ -103,6 +103,7 @@ The frontend serves a public website: home (`/`), Services, About and Contact. T
 Meta delivers customer messages, delivery updates and template reviews to one address:
 
 - **Callback URL:** `<API_PUBLIC_URL>/api/webhooks/whatsapp` (the older `/api/v1/webhooks/whatsapp` keeps working). `API_PUBLIC_URL` must be a public `https://` address; Meta cannot reach `localhost`, so use a tunnel (cloudflared, ngrok) while developing.
+- **Set up for you:** saving the WhatsApp connection, or pressing **Connect automatically** in Settings → WhatsApp Integration, links the Meta app to the WhatsApp account and sets the callback URL, verify token and fields. It needs the App Secret and a public `API_PUBLIC_URL`; press it again when that address changes. A callback URL that points somewhere else is only replaced after you confirm.
 - **Verify token:** each organization has its own (Settings → WhatsApp Integration: copy, generate, regenerate). A platform-wide one can also be set in `.env` as `WHATSAPP_VERIFY_TOKEN`.
 - **Security:** every POST is checked with `X-Hub-Signature-256` against the Meta App Secret (saved on the WhatsApp connection, or `WHATSAPP_APP_SECRET`) over the raw body. Unsigned or wrongly signed requests get 401 and appear in the webhook error log.
 - **Many accounts:** events are matched to an organization by phone number ID, or by WhatsApp Business Account ID for template reviews.

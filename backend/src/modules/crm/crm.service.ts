@@ -26,7 +26,7 @@ export const listTasks = async (orgId: string, q: { page: number; limit: number;
   if (q.customerId) filter.customerId = q.customerId;
   if (q.assignedTo) filter.assignedTo = q.assignedTo === 'none' ? null : q.assignedTo;
   const now = new Date();
-  if (q.due === 'overdue') filter.dueAt = { $lt: now };
+  if (q.due === 'overdue') { filter.dueAt = { $lt: now }; filter.status ??= 'open'; } // a finished task is never overdue
   if (q.due === 'today') { const end = new Date(now); end.setHours(23, 59, 59, 999); filter.dueAt = { $gte: now, $lte: end }; }
   if (q.due === 'upcoming') filter.dueAt = { $gte: now };
   const [items, total] = await Promise.all([
@@ -44,6 +44,7 @@ export const updateTask = async (orgId: string, actorId: string, id: string, pat
   t.set(patch);
   if (patch.dueAt) t.reminderSentAt = undefined;
   if (wasOpen && t.status === 'done') t.completedAt = new Date();
+  else if (t.status === 'open') t.completedAt = undefined;
   await t.save();
   if (wasOpen && t.status === 'done' && t.customerId) await logActivity({ organizationId: orgId, customerId: String(t.customerId), type: 'task', title: `Task completed: ${t.title}`, actorId, refType: 'task', refId: id });
   return t;
@@ -61,7 +62,7 @@ export const sendDueReminders = async () => {
     await notify({
       organizationId: String(t.organizationId), category: 'system', severity: 'warning',
       ...(t.assignedTo ? { userIds: [String(t.assignedTo)] } : { permission: 'tasks:manage' }),
-      title: `Follow-up due: ${t.title}`, link: t.customerId ? `/customers/${t.customerId}` : '/customers', dedupeKey: `task-due-${t._id}`,
+      title: `Follow-up due: ${t.title}`, link: t.customerId ? `/customers/${t.customerId}` : '/customers', dedupeKey: `task-due-${t._id}-${t.dueAt!.getTime()}`, // a rescheduled task reminds again
     });
     t.reminderSentAt = new Date();
     await t.save();

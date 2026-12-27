@@ -3,6 +3,7 @@
 ## Authentication and sessions
 - Short-lived JWT access tokens (15 m) are held in memory. Refresh tokens are rotating, httpOnly, SameSite cookies, stored hashed and revocable.
 - Reuse of a refresh token revokes the whole token family.
+- People stay signed in while they use the app, and are signed out after 7 days without use (`REFRESH_TOKEN_TTL_DAYS`). Opening the app, clicking, typing and scrolling count as use; a tab left open does not.
 - Passwords are hashed with bcrypt, and a strength policy is enforced.
 
 ## Authorization

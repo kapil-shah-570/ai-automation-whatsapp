@@ -245,6 +245,12 @@ export const processStep = async (job: Job<StepJob>) => {
     },
   };
 
+  /**
+   * Once the pause itself is behind us, this job is an ordinary one: a retry must continue from the saved cursor.
+   * Still marked as a resume, it would look for a paused run, find a running one, and leave that run stuck forever.
+   */
+  const resumed = () => job.updateData({ ...job.data, resume: undefined, decision: undefined });
+
   /** Persists progress only while the run is still ours and running (cancellation wins). */
   const persist = async (set: Record<string, unknown>, log?: Record<string, unknown>) => {
     const r = await WorkflowRunModel.updateOne({ _id: run._id, status: 'running' }, { $set: { ...set, vars }, ...(log ? { $push: { steps: log } } : {}) });
@@ -267,6 +273,7 @@ export const processStep = async (job: Job<StepJob>) => {
       if (r === 'wait') {
         const nxt = nextOf(def.steps, step);
         if (!(await persist({ currentStepId: nxt }, { stepId: step.id, type: step.type, name: step.name, status: 'success', output: { resumedAt: new Date() }, startedAt: new Date(), finishedAt: new Date() }))) return { stopped: true };
+        await resumed();
         current = nxt; continue;
       }
       const decision = job.data.decision;
@@ -274,6 +281,7 @@ export const processStep = async (job: Job<StepJob>) => {
       const nxt = approved ? nextOf(def.steps, step) : step.type === 'request_approval' && step.onRejected !== undefined ? step.onRejected : undefined;
       if (!(await persist({ currentStepId: nxt ?? step.id }, { stepId: step.id, type: step.type, name: step.name, status: approved ? 'success' : 'skipped', output: { decision }, startedAt: new Date(), finishedAt: new Date() }))) return { stopped: true };
       if (nxt === undefined) { await finishRun(run, 'cancelled', { error: `Stopped: approval ${String(decision).replace('_', ' ')}` }); return { stopped: 'rejected' }; }
+      await resumed();
       current = nxt; continue;
     }
 

@@ -99,6 +99,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
     const byEmail = new Map(existing.filter((e) => e.email).map((e) => [e.email!, e]));
     const inserts: Record<string, unknown>[] = [];
     const ops: Parameters<typeof CustomerModel.bulkWrite>[0] = [];
+    const opRows: typeof buffer = []; // the file row behind each update
     for (const b of buffer) {
       const match = (b.doc.phone && byPhone.get(b.doc.phone)) || (b.doc.email && byEmail.get(b.doc.email));
       if (match) {
@@ -109,7 +110,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
           // never overwrite an existing opt-out via import
           delete set.consent;
           ops.push({ updateOne: { filter: { _id: match._id, organizationId: orgId }, update: { $set: set, ...(tags?.length || opts.tags?.length ? { $addToSet: { tags: { $each: [...(tags ?? []), ...(opts.tags ?? [])] } } } : {}) } } });
-          updated++;
+          opRows.push(b);
         } else {
           skipped++;
           recordError(b.row, b.raw, { field: 'duplicate', message: 'Duplicate of existing customer (skipped)', value: b.doc.phone ?? b.doc.email }, false);
@@ -132,7 +133,23 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
         });
       }
     }
-    if (ops.length) await CustomerModel.bulkWrite(ops, { ordered: false });
+    if (ops.length) {
+      let failed = 0;
+      try {
+        await CustomerModel.bulkWrite(ops, { ordered: false });
+      } catch (err) {
+        // The row's phone belongs to one customer and its email to another: report that row, keep the rest of the file.
+        const writeErrors = [(err as { writeErrors?: unknown }).writeErrors ?? []].flat() as { index: number; code: number }[];
+        if (!writeErrors.length || writeErrors.some((w) => w.code !== 11000)) throw err;
+        for (const w of writeErrors) {
+          const b = opRows[w.index]!;
+          recordError(b.row, b.raw, { field: 'duplicate', message: 'Phone and email belong to two different customers (skipped)', value: b.doc.phone ?? b.doc.email }, false);
+        }
+        failed = writeErrors.length;
+      }
+      updated += ops.length - failed;
+      skipped += failed;
+    }
     if (inserts.length) {
       try {
         const res = await CustomerModel.insertMany(inserts, { ordered: false, rawResult: false });

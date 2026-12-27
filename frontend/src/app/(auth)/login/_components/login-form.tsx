@@ -6,8 +6,10 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { GoogleButton } from '@/components/auth/google-button';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, PasswordInput } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api-client';
+import { IDLE_LIMIT_DAYS } from '@/lib/activity';
+import { useSkipIfSignedIn } from '@/hooks/use-skip-if-signed-in';
 import { startSession } from '@/lib/auth';
 import { loginSchema } from '@/schemas/auth';
 import type { User } from '@/types/api';
@@ -30,6 +32,9 @@ export function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const next = params.get('next');
+  const to = next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
+  useSkipIfSignedIn(to);
+  const inactive = params.get('reason') === 'inactive';
   const googleError = params.get('google_error');
   const [error, setError] = useState<string | null>(googleError ? GOOGLE_ERRORS[googleError] ?? 'Google sign-in did not work. Please try again.' : null);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<Form>({ resolver: zodResolver(loginSchema) });
@@ -37,7 +42,7 @@ export function LoginForm() {
     setError(null);
     try {
       await startSession(await api.post<{ accessToken: string; user: User }>('/auth/login', v));
-      router.replace(next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard');
+      router.replace(to);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -45,10 +50,11 @@ export function LoginForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
       <div><h1 className="text-xl font-semibold">Sign in</h1><p className="mt-1 text-sm text-muted">Welcome back. Enter your credentials to continue.</p></div>
+      {inactive && !error && <p role="status" className="rounded-lg bg-surface-2 px-3 py-2 text-sm">You were signed out after {IDLE_LIMIT_DAYS} days without activity. Please sign in again.</p>}
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
       <GoogleButton next={next} />
       <Field label="Email" error={errors.email?.message}><Input type="email" autoComplete="email" {...register('email')} /></Field>
-      <Field label="Password" error={errors.password?.message}><Input type="password" autoComplete="current-password" {...register('password')} /></Field>
+      <Field label="Password" error={errors.password?.message}><PasswordInput autoComplete="current-password" {...register('password')} /></Field>
       <div className="flex justify-end"><Link href="/forgot-password" className="text-sm text-brand-600 hover:underline">Forgot password?</Link></div>
       <Button type="submit" className="w-full" loading={isSubmitting}>Sign in</Button>
       <p className="text-center text-sm text-muted">No account? <Link href="/register" className="text-brand-600 hover:underline">Create an organization</Link></p>

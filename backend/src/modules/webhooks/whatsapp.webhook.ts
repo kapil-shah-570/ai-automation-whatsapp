@@ -23,6 +23,17 @@ import { touchWebhookState } from './webhook-state.model';
 
 export const whatsappWebhookRouter = Router();
 
+/**
+ * A webhook signed with the platform app secret comes from Meta, so the whole payload is authentic and every
+ * entry is processed with no limit — this is the normal path when businesses connect to the platform's own Meta
+ * app, where one delivery may batch many businesses' events. Only when a business uses its OWN Meta app does each
+ * entry have to be checked against that business's own secret; such a delivery is for a single WhatsApp account
+ * (one entry), so these caps never drop genuine traffic. They only bound how much work an untrusted payload can
+ * force during per-entry verification, and a payload over them is rejected whole, never processed in part.
+ */
+const MAX_WEBHOOK_ENTRIES = 50;
+const MAX_WEBHOOK_CHANGES = 50;
+
 /** Meta webhook verification handshake. Accepts the platform token or any org's per-integration token. */
 whatsappWebhookRouter.get('/', h(async (req, res) => {
   const mode = req.query['hub.mode'];
@@ -65,18 +76,22 @@ export const integrationForEntry = async (entry: any, change?: any) => { // esli
  */
 const payloadIntegrations = async (body: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
   const platform = env.WHATSAPP_APP_SECRET ? [env.WHATSAPP_APP_SECRET] : [];
+  const entries = Array.isArray(body?.entry) ? body.entry : [];
+  // More entries than we will verify → tell the caller to reject the whole payload (never verify or act on a subset).
+  if (entries.length > MAX_WEBHOOK_ENTRIES) return { platform, integrations: [], truncated: true };
   const found = new Map<string, { organizationId: unknown; secrets: string[] }>();
-  const entries = Array.isArray(body?.entry) ? body.entry.slice(0, 50) : [];
+  let truncated = false;
   for (const entry of entries) {
-    const changes = Array.isArray(entry?.changes) && entry.changes.length ? entry.changes.slice(0, 50) : [undefined];
-    for (const change of changes) {
+    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+    if (changes.length > MAX_WEBHOOK_CHANGES) { truncated = true; break; }
+    for (const change of (changes.length ? changes : [undefined])) {
       const integ = await integrationForEntry(entry, change);
       if (!integ || found.has(String(integ._id))) continue;
       const own = integ.credentials ? decryptJson<{ appSecret?: string }>(integ.credentials).appSecret : undefined;
       found.set(String(integ._id), { organizationId: integ.organizationId, secrets: [...platform, ...(own ? [own] : [])] });
     }
   }
-  return { platform, integrations: [...found.values()] };
+  return { platform, integrations: [...found.values()], truncated };
 };
 
 export const verifySignature = (raw: Buffer, header: string | undefined, secrets: string[]) => {
@@ -87,17 +102,34 @@ export const verifySignature = (raw: Buffer, header: string | undefined, secrets
 
 whatsappWebhookRouter.post('/', rateLimit({ windowSec: 60, max: 3000, prefix: 'wa-hook', key: (r) => r.ip ?? '' }), h(async (req, res) => {
   const raw = req.rawBody ?? Buffer.from('');
-  const { platform, integrations } = await payloadIntegrations(req.body);
   const sig = req.header('x-hub-signature-256');
-  // Every organization in the payload must be signed for; a payload for no known number needs a platform signature.
-  const bad = integrations.find((i) => !verifySignature(raw, sig, i.secrets));
-  const valid = integrations.length ? !bad : verifySignature(raw, sig, platform);
-  const organizationId = (bad ?? integrations[0])?.organizationId;
-  const secrets = bad?.secrets ?? integrations[0]?.secrets ?? platform;
+  const platform = env.WHATSAPP_APP_SECRET ? [env.WHATSAPP_APP_SECRET] : [];
+
+  // Fast path: a signature made with the platform app secret can only come from Meta, so the whole payload is
+  // authentic and every entry is processed — no per-entry limit, so large batched deliveries are never truncated.
+  const platformSigned = platform.length > 0 && verifySignature(raw, sig, platform);
+
+  let valid = platformSigned;
+  let truncated = false;
+  let organizationId: unknown;
+  let secrets: string[] = platform;
+  if (!platformSigned) {
+    // A business on its OWN Meta app: every entry must be signed by that business's own app secret, and a payload
+    // with more entries/changes than we verify is rejected whole (so nothing unverified can ride in behind it).
+    const scan = await payloadIntegrations(req.body);
+    truncated = scan.truncated;
+    const bad = scan.integrations.find((i) => !verifySignature(raw, sig, i.secrets));
+    valid = !truncated && scan.integrations.length > 0 && !bad;
+    organizationId = (bad ?? scan.integrations[0])?.organizationId;
+    secrets = bad?.secrets ?? scan.integrations[0]?.secrets ?? platform;
+  }
   if (!valid) {
-    logger.warn({ ip: req.ip, hasSecrets: secrets.length > 0 }, 'Rejected WhatsApp webhook: invalid signature');
+    const why = truncated ? 'Payload carried more entries than can be verified and was rejected.'
+      : !secrets.length ? 'No app secret saved: add the Meta App Secret to the WhatsApp connection.'
+      : !sig ? 'Request had no X-Hub-Signature-256 header.'
+      : 'Signature did not match: the App Secret saved does not belong to the Meta app sending this webhook.';
+    logger.warn({ ip: req.ip, truncated, hasSecrets: secrets.length > 0 }, 'Rejected WhatsApp webhook: invalid signature');
     if (organizationId) {
-      const why = !secrets.length ? 'No app secret saved: add the Meta App Secret to the WhatsApp connection.' : !req.header('x-hub-signature-256') ? 'Request had no X-Hub-Signature-256 header.' : 'Signature did not match: the App Secret saved does not belong to the Meta app sending this webhook.';
       await touchWebhookState(organizationId, { lastErrorAt: new Date(), lastError: why });
       await logIntegration(String(organizationId), 'whatsapp', 'webhook.signature_invalid', false, why);
     }
@@ -105,6 +137,8 @@ whatsappWebhookRouter.post('/', rateLimit({ windowSec: 60, max: 3000, prefix: 'w
     return;
   }
   if (req.body?.object !== 'whatsapp_business_account') { res.sendStatus(200); return; }
+  // The number this delivery is for, so the WhatsApp settings page can show "last received" (resolved once).
+  if (!organizationId) organizationId = (await integrationForEntry(req.body?.entry?.[0]))?.organizationId;
   if (organizationId) {
     const field = req.body?.entry?.[0]?.changes?.[0]?.field;
     const v = req.body?.entry?.[0]?.changes?.[0]?.value ?? {};
@@ -215,6 +249,7 @@ const handleStatus = async (orgId: string, s: any) => { // eslint-disable-line @
 /** Worker: processes a verified webhook payload. */
 export const processWhatsAppWebhook = async (job: Job<{ payload: any }>) => { // eslint-disable-line @typescript-eslint/no-explicit-any
   let handled = 0;
+  // The HTTP handler verified the whole payload's signature before enqueuing, so every entry here is authentic.
   for (const entry of job.data.payload?.entry ?? []) {
     for (const change of entry.changes ?? []) {
       if (change.field === 'message_template_status_update') {

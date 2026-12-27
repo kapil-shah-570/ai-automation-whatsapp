@@ -14,6 +14,7 @@ const realFetch = globalThis.fetch;
 const calls: { url: string; method: string; body: string }[] = [];
 let fbFeedStatus = 200;
 let igFail = false;
+let onLinkedInPost: (() => Promise<void>) | null = null;
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 /** Test doubles for the Meta Graph API and LinkedIn REST API only. */
@@ -37,6 +38,7 @@ const mockSocial = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async 
   if (url.startsWith('https://api.linkedin.com')) {
     calls.push({ url, method, body: String(init?.body ?? '') });
     if (url.includes('/organizations/')) return json(200, { localizedName: 'KTM Cafe Pvt Ltd' });
+    if (url.endsWith('/posts')) await onLinkedInPost?.();
     if (url.endsWith('/posts')) return json(201, {}, { 'x-restli-id': 'urn:li:share:999' });
     return json(404, { message: 'unexpected' });
   }
@@ -94,8 +96,12 @@ describe('social media', () => {
     const sub = await request(app).post(`/api/v1/social/posts/${p.body.data._id}/submit`).set(auth(token)).send({});
     expect(sub.body.data.approvalRequired).toBe(true);
     const a = (await request(app).get('/api/v1/approvals?type=social_post').set(auth(token))).body.data[0];
+    let facebookWhenLinkedInRan: string | null | undefined;
+    onLinkedInPost = async () => { facebookWhenLinkedInRan = (await SocialPostModel.findById(p.body.data._id).lean())!.targets.find((t) => t.provider === 'facebook')!.status; };
     await request(app).post(`/api/v1/approvals/${a._id}/decision`).set(auth(token)).send({ status: 'approved' }).expect(200);
     await waitFor(async () => (await SocialPostModel.findById(p.body.data._id).lean())?.status === 'published');
+    onLinkedInPost = null;
+    expect(facebookWhenLinkedInRan).toBe('published'); // saved before the next account, so a restart cannot post twice
     const post = await SocialPostModel.findById(p.body.data._id).lean();
     expect(post!.targets.find((t) => t.provider === 'facebook')!.externalId).toMatch(/^111_/);
     expect(post!.targets.find((t) => t.provider === 'linkedin')!.url).toBe('https://www.linkedin.com/feed/update/urn:li:share:999');

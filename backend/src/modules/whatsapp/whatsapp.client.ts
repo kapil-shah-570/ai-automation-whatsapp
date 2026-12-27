@@ -53,6 +53,19 @@ export const waClient = {
     call<{ messages: { id: string }[]; contacts?: { wa_id: string }[] }>(creds, `/${cfg.phoneNumberId}/messages`, { method: 'POST', body: JSON.stringify(buildMessagePayload(to, m)) }),
   markRead: (creds: WaCredentials, cfg: WaConfig, messageId: string, typing = false) =>
     call(creds, `/${cfg.phoneNumberId}/messages`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, ...(typing ? { typing_indicator: { type: 'text' } } : {}) }) }),
+  /** Links the Meta app that owns the token to the WhatsApp Business Account. Repeating it changes nothing. */
+  subscribeApp: (creds: WaCredentials, cfg: WaConfig) => call<{ success: boolean }>(creds, `/${cfg.wabaId}/subscribed_apps`, { method: 'POST' }),
+  /** The Meta app an access token was made for. */
+  appIdOfToken: async (creds: WaCredentials) => {
+    const r = await call<{ data?: { app_id?: string } }>(creds, `/debug_token?input_token=${encodeURIComponent(creds.accessToken)}`);
+    if (!r.data?.app_id) throw new WhatsAppApiError('Meta did not say which app this access token belongs to', undefined, 400, false, false);
+    return r.data.app_id;
+  },
+  /** App-level webhooks. These two calls need an app access token ("app id|app secret"), not the user's. */
+  listAppWebhooks: async (app: WaCredentials, appId: string) =>
+    (await call<{ data?: { object: string; callback_url?: string; fields?: { name: string }[] }[] }>(app, `/${appId}/subscriptions`)).data ?? [],
+  setAppWebhook: (app: WaCredentials, appId: string, body: { object: string; callback_url: string; verify_token: string; fields: string }) =>
+    call<{ success: boolean }>(app, `/${appId}/subscriptions`, { method: 'POST', body: JSON.stringify(body) }),
   getPhoneNumber: (creds: WaCredentials, cfg: WaConfig) =>
     call<{ id: string; display_phone_number: string; verified_name: string; quality_rating?: string; messaging_limit_tier?: string }>(creds, `/${cfg.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,messaging_limit_tier`),
   listTemplates: async (creds: WaCredentials, cfg: WaConfig) => {

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { ArrowLink, ButtonLink, CtaSection, FaqSection, PageHero } from '@/components/marketing';
+import { ArrowLink, CtaSection, FaqSection, PageHero, StartLink } from '@/components/marketing';
 import { SERVICES_FAQ } from './_lib/services-content';
 import { OnboardingProcess } from './_components/onboarding-process';
 import { ServiceLedger } from './_components/service-ledger';
@@ -18,7 +18,7 @@ export default function ServicesPage() {
         intro="Messaging, automation, lead generation and reporting, designed to work together from day one."
         aside={<ServicesIndex />}>
         <div className="flex flex-wrap items-center gap-x-7 gap-y-4">
-          <ButtonLink href="/register" size="lg">Get started</ButtonLink>
+          <StartLink size="lg" />
           <ArrowLink href="/contact">Book a demo</ArrowLink>
         </div>
       </PageHero>

@@ -9,6 +9,7 @@ export { Kicker } from './sections/kicker';
 export { SectionHeading } from './sections/section-heading';
 export { PageHero } from './sections/page-hero';
 export { ButtonLink } from './sections/button-link';
+export { StartLink } from './sections/start-link';
 export { ArrowLink } from './sections/arrow-link';
 export { Reveal } from './sections/reveal';
 export { CtaSection } from './sections/cta-section';

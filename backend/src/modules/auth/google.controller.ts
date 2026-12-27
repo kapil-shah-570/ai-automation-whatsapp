@@ -5,7 +5,7 @@ import { AppError, BadRequest } from '../../common/errors';
 import { ok } from '../../common/responses';
 import { logger } from '../../common/logger';
 import * as svc from './auth.service';
-import { client, REFRESH_COOKIE, refreshCookieOpts, sendSession } from './auth.controller';
+import { client, sendSession, setRefreshCookie } from './auth.controller';
 import { googleAuthUrl, googleEnabled, googleProfile, type GoogleProfile } from './google-oauth';
 
 const FLOW_COOKIE = 'aba_g';
@@ -55,7 +55,7 @@ export const googleCallback = async (req: Request, res: Response) => {
   try {
     const r = await svc.googleLogin(profile, client(req));
     if (r) {
-      res.cookie(REFRESH_COOKIE, r.refreshToken, refreshCookieOpts);
+      setRefreshCookie(res, r);
       return res.redirect(app(flow.next));
     }
   } catch (err) {

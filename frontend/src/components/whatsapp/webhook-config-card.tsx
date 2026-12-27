@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Copy, Eye, RefreshCw, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, Eye, Link2, RefreshCw, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, Field, Input, PageLoader } from '@/components/ui';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
@@ -24,15 +24,22 @@ export function WebhookConfigCard() {
   const regen = useMutationToast(() => api.post('/whatsapp/webhook/token'), {
     success: 'New verify token created. Paste it into Meta and press “Verify and save” again.', invalidate: [['wa-webhook'], ['wa-status']], onSuccess: () => setConfirmRegen(false),
   });
+  const [otherUrl, setOtherUrl] = useState<string | null>(null); // the Meta app already sends its events somewhere else
+  const connect = useMutationToast((replace: boolean) => api.post<{ connected: boolean; otherUrl?: string }>('/whatsapp/webhook/connect', { replace }), {
+    invalidate: [['wa-webhook'], ['wa-status']],
+    onSuccess: (d) => { setOtherUrl(d.connected ? null : d.otherUrl ?? null); if (d.connected) toast.success('Webhook connected', 'Send a WhatsApp message to your business number to test it.'); },
+  });
   const reveal = useMutationToast(() => api.post<{ verifyToken: string }>('/whatsapp/webhook/token/reveal'), { onSuccess: (d) => copyText(d.verifyToken, 'Verify token') });
   if (q.isLoading) return <PageLoader />;
   const w = q.data;
   if (!w) return null;
   return (
     <Card>
-      <CardHeader title="Webhook configuration" description="Lets WhatsApp send customer messages and delivery updates to this app. Set it once in Meta → your app → WhatsApp → Configuration." />
+      <CardHeader title="Webhook configuration" description="Lets WhatsApp send customer messages and delivery updates to this app. Press “Connect automatically”, or set it by hand in Meta → your app → WhatsApp → Configuration." />
       <CardBody className="space-y-5">
         {!w.connected && <p className="rounded-lg bg-surface-2 p-3 text-sm">Connect WhatsApp on the <Link href="/integrations" className="underline">Connections</Link> page first.</p>}
+
+        <Button disabled={!w.connected || !w.callbackUrlPublic || !w.appSecretSaved} loading={connect.isPending} onClick={() => connect.mutate(false)}><Link2 className="h-4 w-4" /> Connect automatically</Button>
 
         <Field label="Callback URL">
           <div className="flex gap-2"><Input readOnly value={w.callbackUrl} /><Button variant="outline" onClick={() => copyText(w.callbackUrl, 'Callback URL')}><Copy className="h-4 w-4" /> Copy</Button></div>
@@ -88,6 +95,9 @@ export function WebhookConfigCard() {
           ) : <p className="text-xs text-muted">No errors.</p>}
         </div>
       </CardBody>
+      <ConfirmDialog open={!!otherUrl} onClose={() => setOtherUrl(null)} onConfirm={() => connect.mutate(true)} danger loading={connect.isPending}
+        title="Replace the current webhook?" confirmLabel="Replace"
+        message={`Your Meta app sends WhatsApp events to ${otherUrl}. If you replace it, that address stops receiving them and this app receives them instead.`} />
       <ConfirmDialog open={confirmRegen} onClose={() => setConfirmRegen(false)} onConfirm={() => regen.mutate(undefined)} danger loading={regen.isPending}
         title="Regenerate the verify token?" confirmLabel="Regenerate"
         message="The old token stops working. Paste the new one into Meta and press “Verify and save” again. Messages keep arriving meanwhile (verification only happens when you save in Meta)." />

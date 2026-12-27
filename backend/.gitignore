@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build files
+dist/
+build/
+.next/
+
+# Logs
+logs/
+*.log
+
+# System files
+.DS_Store
+
+# Private keys
+*.pem
+*.key

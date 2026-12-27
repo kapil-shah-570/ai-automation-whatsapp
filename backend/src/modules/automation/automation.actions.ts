@@ -164,7 +164,7 @@ const executors: { [K in Step['type']]: Exec<K> } = {
     const c = ctx.customer;
     const assignedTo = step.config.assignTo === 'user' ? step.config.userId : step.config.assignTo === 'owner' && c?.assignedTo ? String(c.assignedTo) : undefined;
     const t = await createTask(ctx.orgId, undefined, {
-      customerId: c ? String(c._id) : undefined, title: render(ctx, step.config.title).slice(0, 300), description: step.config.description ? render(ctx, step.config.description) : undefined,
+      customerId: c ? String(c._id) : undefined, title: render(ctx, step.config.title).slice(0, 200), description: step.config.description ? render(ctx, step.config.description) : undefined,
       type: step.config.taskType, dueAt: step.config.dueInHours !== undefined ? new Date(Date.now() + step.config.dueInHours * 3600_000) : undefined, assignedTo,
     }, 'workflow');
     return { output: { taskId: String(t._id), assignedTo: assignedTo ?? null }, vars: { taskId: String(t._id) } };

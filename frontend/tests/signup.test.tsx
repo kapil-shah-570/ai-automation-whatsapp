@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CodeInput } from '@/app/(auth)/register/_components/code-input';
 import { PhoneField } from '@/app/(auth)/register/_components/phone-field';
-import { PasswordStrength } from '@/app/(auth)/register/_components/password-input';
+import { PasswordStrength } from '@/app/(auth)/register/_components/password-strength';
 
 function CodeHarness({ onComplete }: { onComplete: (c: string) => void }) {
   const [v, setV] = useState('      ');

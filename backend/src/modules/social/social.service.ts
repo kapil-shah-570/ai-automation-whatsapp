@@ -141,6 +141,7 @@ export const publishPost = async (job: Job<{ organizationId: string; postId: str
       const integ = await getIntegration(orgId, t.provider as SocialProvider, t.accountKey);
       const r = await SOCIAL_CLIENTS[t.provider as SocialProvider].publish(integ.credentials as never, integ.config as never, { text: post.text, mediaUrl: post.mediaUrl ?? undefined, link: post.link ?? undefined }, { orgId, accountKey: t.accountKey });
       Object.assign(t, { status: 'published', externalId: r.externalId, url: r.url, publishedAt: new Date(), error: undefined });
+      await post.save(); // recorded at once, so a restart in the middle never posts to this account twice
       await logIntegration(orgId, t.provider, 'publish', true, r.externalId);
     } catch (err) {
       const e = err instanceof SocialApiError ? err : new SocialApiError((err as Error).message, (err as { code?: string }).code !== 'INTEGRATION_NOT_CONFIGURED');

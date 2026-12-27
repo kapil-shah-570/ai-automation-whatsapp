@@ -4,6 +4,7 @@ import { waClient, WhatsAppApiError } from './whatsapp.client';
 import { randomToken } from '../../common/utils/crypto';
 import { env } from '../../config/env';
 import { tierLimit } from './wa-limits';
+import { connectWebhookQuietly } from './webhook-setup';
 
 const tierText = (tier: string) => { const n = tierLimit(tier); return n === null ? (tier === 'TIER_UNLIMITED' ? 'unlimited' : tier) : `${n.toLocaleString('en-US')} new people a day`; };
 
@@ -40,16 +41,17 @@ export const registerWhatsAppProvider = () =>
       { text: 'Open WhatsApp → API Setup and copy the "Phone number ID" and "WhatsApp Business Account ID".' },
       { text: 'App settings → Basic → press "Show" next to App secret and copy it (Meta signs incoming messages with it).' },
       { text: 'Business Settings → Users → System users → Add (Admin) → Assign your app and WhatsApp account → Generate token with whatsapp_business_messaging and whatsapp_business_management, expiry "Never".', url: 'https://business.facebook.com/settings/system-users' },
-      { text: 'Paste everything here and press "Save & test". Then open More tools → WhatsApp templates and copy the webhook URL into the app (WhatsApp → Configuration).' },
+      { text: 'Paste everything here and press "Save & test". The webhook for incoming messages is set up in Meta for you; check it under Settings → WhatsApp Integration.' },
     ],
     requirements: [
       'A Meta Business account with a verified WhatsApp Business Account (WABA)',
       'A registered phone number in the WABA (Phone number ID)',
       'A System User permanent access token with whatsapp_business_messaging and whatsapp_business_management',
-      'Webhook configured in the Meta app to the URL shown on the WhatsApp page, subscribed to "messages"',
+      'A public https:// address for this server (API_PUBLIC_URL), so Meta can deliver incoming messages',
     ],
     docsUrl: 'https://developers.facebook.com/docs/whatsapp/cloud-api/get-started',
     lookupKey: (c) => c.phoneNumberId as string,
+    afterConnect: connectWebhookQuietly,
     test: async (creds, cfg) => {
       try {
         const p = await waClient.getPhoneNumber(creds as never, cfg as never);

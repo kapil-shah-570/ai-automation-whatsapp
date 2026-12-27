@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { CustomerModel } from './customer.model';
+import { CHANNELS, CustomerModel } from './customer.model';
 import { ActivityModel } from './activity.model';
 import { logActivity } from './activity.service';
 import { ConversationModel } from '../conversations/conversation.model';
@@ -8,6 +8,7 @@ import { buildCustomerFilter } from './customer-filter';
 import type { ListCustomersQuery } from './customers.validators';
 import { SegmentModel } from '../customer-segments/segment.model';
 import { OrganizationModel } from '../organizations/organization.model';
+import { TaskModel } from '../crm/task.model';
 import { UserModel } from '../users/user.model';
 import { BadRequest, Conflict, NotFound } from '../../common/errors';
 import { normalizePhone } from '../../common/utils/phone';
@@ -129,13 +130,13 @@ export const archiveCustomer = async (orgId: string, id: string, archived: boole
   if (!r.matchedCount) throw NotFound('Customer');
 };
 
-/** Removes everything tied to the given customers: timeline, conversations and messages. */
+/** Removes everything tied to the given customers: timeline, tasks, conversations and messages. */
 const eraseCustomerData = async (orgId: string, ids: string[]) => {
   const filter = { organizationId: orgId, customerId: { $in: ids } };
-  await Promise.all([ActivityModel.deleteMany(filter), MessageModel.deleteMany(filter), ConversationModel.deleteMany(filter)]);
+  await Promise.all([ActivityModel.deleteMany(filter), TaskModel.deleteMany(filter), MessageModel.deleteMany(filter), ConversationModel.deleteMany(filter)]);
 };
 
-/** Permanent deletion (right to erasure): removes the customer, their timeline, conversations and messages. */
+/** Permanent deletion (right to erasure): removes the customer, their timeline, tasks, conversations and messages. */
 export const deleteCustomerPermanently = async (orgId: string, id: string) => {
   const r = await CustomerModel.deleteOne({ _id: id, organizationId: orgId });
   if (!r.deletedCount) throw NotFound('Customer');
@@ -229,7 +230,24 @@ const mergeConversations = async (orgId: string, targetId: string, sourceIds: st
   await MessageModel.updateMany({ organizationId: orgId, customerId: { $in: sourceIds } }, { customerId: targetId });
 };
 
-/** Merges sources into target: fills empty fields, unions tags, re-parents timeline, deletes sources. */
+type CustomerDoc = InstanceType<typeof CustomerModel>;
+/**
+ * Consent after a merge. An opt-out on any of the records always wins (the person said no). Otherwise the target keeps
+ * its own answer, except where it takes over a source's phone/email: that address brings the consent given for it.
+ */
+const mergeConsent = (target: CustomerDoc, sources: CustomerDoc[], taken: Record<string, CustomerDoc>) => {
+  for (const ch of CHANNELS) {
+    if (target.consent?.[ch]?.status === 'opted_out') continue;
+    const from = sources.find((s) => s.consent?.[ch]?.status === 'opted_out') ?? taken[ch === 'email' ? 'email' : 'phone'];
+    const c = from?.consent?.[ch];
+    if (c) target.set(`consent.${ch}`, { status: c.status, updatedAt: c.updatedAt, source: c.source, note: c.note });
+  }
+  if (sources.some((s) => s.communicationPreferences?.doNotContact)) target.set('communicationPreferences.doNotContact', true);
+  // The 24-hour WhatsApp window belongs to the phone number, so it moves only together with the number.
+  if (taken.phone?.lastInboundAt) target.lastInboundAt = taken.phone.lastInboundAt;
+};
+
+/** Merges sources into target: fills empty fields, unions tags, combines consent, re-parents timeline and tasks, deletes sources. */
 export const mergeCustomers = async (orgId: string, actorId: string, targetId: string, sourceIds: string[]) => {
   if (sourceIds.includes(targetId)) throw BadRequest('Target cannot be one of the sources');
   const target = await CustomerModel.findOne({ _id: targetId, organizationId: orgId });
@@ -237,15 +255,18 @@ export const mergeCustomers = async (orgId: string, actorId: string, targetId: s
   if (!target || sources.length !== sourceIds.length) throw NotFound('Customer');
   const fields = ['phone', 'email', 'companyName', 'country', 'category', 'notes', 'assignedTo'] as const;
   const freed: Record<string, unknown> = {};
+  const taken: Record<string, CustomerDoc> = {};
   for (const s of sources) {
-    for (const f of fields) if (!target.get(f) && s.get(f)) { freed[f] = s.get(f); }
+    for (const f of fields) if (!target.get(f) && s.get(f)) { freed[f] = s.get(f); taken[f] = s; }
     target.tags = [...new Set([...target.tags, ...s.tags])];
     for (const [k, v] of s.customFields ?? []) if (!target.customFields.has(k)) target.customFields.set(k, v);
   }
   await ActivityModel.updateMany({ organizationId: orgId, customerId: { $in: sourceIds } }, { customerId: targetId });
+  await TaskModel.updateMany({ organizationId: orgId, customerId: { $in: sourceIds } }, { customerId: targetId });
   await mergeConversations(orgId, targetId, sourceIds);
   await CustomerModel.deleteMany({ _id: { $in: sourceIds }, organizationId: orgId }); // free unique phone/email first
   target.set(freed);
+  mergeConsent(target, sources, taken);
   await target.save();
   await logActivity({ organizationId: orgId, customerId: targetId, type: 'merged', title: `Merged ${sources.length} duplicate record(s)`, actorId, metadata: { sourceIds } });
   return target.toObject({ flattenMaps: true });

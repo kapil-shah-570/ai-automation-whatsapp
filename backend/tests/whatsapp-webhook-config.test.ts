@@ -28,12 +28,13 @@ const waitFor = async (fn: () => Promise<boolean>, ms = 15000) => {
   throw new Error('timeout');
 };
 
-const connect = async () => {
+const connect = async (secret = SECRET) => {
   const org = await registerOrg();
   const pnid = String(Math.floor(Math.random() * 1e12));
   const waba = String(Math.floor(Math.random() * 1e12));
-  await request(app).put('/api/v1/integrations/whatsapp').set(auth(org.token)).send({ credentials: { accessToken: 'EAAG-test-token-abcdefghijk', appSecret: SECRET }, config: { phoneNumberId: pnid, wabaId: waba } }).expect(200);
-  return { ...org, pnid, waba };
+  await request(app).put('/api/v1/integrations/whatsapp').set(auth(org.token)).send({ credentials: { accessToken: 'EAAG-test-token-abcdefghijk', appSecret: secret }, config: { phoneNumberId: pnid, wabaId: waba } }).expect(200);
+  const orgId = (await request(app).get('/api/v1/auth/me').set(auth(org.token))).body.data.organization.id as string;
+  return { ...org, pnid, waba, orgId };
 };
 const info = (token: string) => request(app).get('/api/v1/whatsapp/webhook').set(auth(token)).then((r) => r.body.data);
 const hook = (path: string, body: string, signature = sign(body)) => request(app).post(path).set('content-type', 'application/json').set('x-hub-signature-256', signature).send(body);
@@ -97,6 +98,39 @@ describe('WhatsApp webhook configuration', () => {
     w = await info(o.token);
     expect(w.errors[0]).toMatchObject({ action: 'webhook.signature_invalid' });
     expect(w.errors[0].message).toMatch(/App Secret/);
+  });
+
+  it('rejects a payload whose entries exceed the verifiable limit instead of processing a subset (no cross-tenant injection)', async () => {
+    // Attacker: a real tenant that knows its own app secret. Victim: a different tenant with a different secret.
+    const attacker = await connect();
+    const victim = await connect('victim-app-secret-not-known-to-attacker');
+    const id = () => `wamid.${crypto.randomUUID()}`;
+    const entryFor = (o: { pnid: string; waba: string }, text: string) => ({
+      id: o.waba,
+      changes: [{ field: 'messages', value: { metadata: { phone_number_id: o.pnid }, contacts: [{ wa_id: '9779800000001', profile: { name: 'X' } }], messages: [{ from: '9779800000001', timestamp: String(Math.floor(Date.now() / 1000)), id: id(), type: 'text', text: { body: text } }] } }],
+    });
+    // 50 signable entries for the attacker's own number, then ONE extra entry targeting the victim's number —
+    // past the verifiable window. Signed with the attacker's secret. On the old code the worker processed the
+    // unverified 51st entry (injecting into the victim); now the whole over-size payload is rejected.
+    const entry = [];
+    for (let i = 0; i < 50; i++) entry.push(entryFor(attacker, `a${i}`));
+    entry.push(entryFor(victim, 'INJECTED'));
+    const body = JSON.stringify({ object: 'whatsapp_business_account', entry });
+    expect((await hook('/api/webhooks/whatsapp', body, sign(body, SECRET))).status).toBe(401);
+    await new Promise((r) => setTimeout(r, 800));
+    expect(await MessageModel.countDocuments({ organizationId: victim.orgId, direction: 'inbound' })).toBe(0);
+    expect(await MessageModel.countDocuments({ organizationId: attacker.orgId, direction: 'inbound' })).toBe(0);
+  });
+
+  it('saves every message in one delivery (bulk replies are not limited by the entry/change caps)', async () => {
+    // The real "5,000 replies" shape: many customer messages batched inside one change's value.messages[].
+    const o = await connect();
+    const n = 30;
+    const messages = Array.from({ length: n }, (_, i) => ({ from: '9779800000002', timestamp: String(Math.floor(Date.now() / 1000)), id: `wamid.${crypto.randomUUID()}`, type: 'text', text: { body: `reply ${i}` } }));
+    const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: o.waba, changes: [{ field: 'messages', value: { metadata: { phone_number_id: o.pnid }, contacts: [{ wa_id: '9779800000002', profile: { name: 'Bulk' } }], messages } }] }] });
+    expect((await hook('/api/webhooks/whatsapp', body)).status).toBe(200);
+    await waitFor(async () => (await MessageModel.countDocuments({ organizationId: o.orgId, direction: 'inbound' })) === n);
+    expect(await MessageModel.countDocuments({ organizationId: o.orgId, direction: 'inbound' })).toBe(n);
   });
 
   it('accepts template review events for the right account (found by WABA id, signed with its app secret)', async () => {

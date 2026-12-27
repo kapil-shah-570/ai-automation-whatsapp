@@ -1,4 +1,4 @@
-import { ArrowLink, ButtonLink, Container, Kicker } from '@/components/marketing';
+import { ArrowLink, Container, Kicker, StartLink } from '@/components/marketing';
 import { HERO_POINTS } from '../_lib/home-content';
 import { HeroVisual } from './hero-visual';
 
@@ -16,7 +16,7 @@ export function HomeHero() {
             AutomateAI replies to your customers on WhatsApp and email within seconds, from what your business actually knows. When it isn&apos;t sure, your team takes over.
           </p>
           <div className="mt-10 flex flex-wrap items-center gap-x-7 gap-y-4">
-            <ButtonLink href="/register" size="lg">Get started</ButtonLink>
+            <StartLink size="lg" />
             <ArrowLink href="#how">See how a reply is made</ArrowLink>
           </div>
         </div>

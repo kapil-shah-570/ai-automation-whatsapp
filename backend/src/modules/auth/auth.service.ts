@@ -23,14 +23,17 @@ interface ClientInfo { ip?: string; userAgent?: string }
 const slugify = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'org';
 
-const issueTokens = async (user: { _id: Types.ObjectId; organizationId: unknown; role: string; email: string }, client: ClientInfo, family: string = randomUUID()) => {
+/** A session ends this long after the person last used the app. */
+const IDLE_LIMIT_MS = env.REFRESH_TOKEN_TTL_DAYS * 86400_000;
+
+const issueTokens = async (user: { _id: Types.ObjectId; organizationId: unknown; role: string; email: string }, client: ClientInfo, family: string = randomUUID(), refreshExpiresAt = new Date(Date.now() + IDLE_LIMIT_MS)) => {
   const refreshToken = randomToken(48);
   await RefreshTokenModel.create({
     userId: user._id, tokenHash: sha256(refreshToken), family,
-    expiresAt: new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86400_000), ...client,
+    expiresAt: refreshExpiresAt, ...client,
   });
   const accessToken = signAccessToken({ sub: String(user._id), org: String(user.organizationId), role: user.role as Role, email: user.email });
-  return { accessToken, refreshToken };
+  return { accessToken, refreshToken, refreshExpiresAt };
 };
 
 const sendVerification = async (user: { _id: unknown; email: string; fullName: string }) => {
@@ -229,11 +232,15 @@ export const login = async (email: string, password: string, client: ClientInfo)
   return signIn(user, 'password', client);
 };
 
-/** Rotates refresh tokens; reuse of a rotated token revokes the entire family. */
 /** Concurrent refreshes (several tabs, a retried request) within this window are not treated as token theft. */
 export const REFRESH_GRACE_MS = 15_000;
 
-export const refresh = async (token: string | undefined, client: ClientInfo) => {
+/**
+ * Rotates refresh tokens; reuse of a rotated token revokes the entire family.
+ * idleMs: how long ago the person last did something. Open tabs renew by themselves in the background, so a renewal
+ * alone is not use: the session is extended only up to the limit counted from the last real use, and never shortened.
+ */
+export const refresh = async (token: string | undefined, client: ClientInfo, idleMs = 0) => {
   if (!token) throw Unauthorized('Missing refresh token');
   const hash = sha256(token);
   const now = new Date();
@@ -249,10 +256,12 @@ export const refresh = async (token: string | undefined, client: ClientInfo) => 
     }
     record = prev; // lost a benign race: issue a sibling token in the same family
   }
-  if (record.expiresAt < now) throw Unauthorized('Refresh token expired');
+  // Sessions from before the limit was lowered carry a later date: the current limit applies to them too.
+  const endsAt = Math.min(record.expiresAt.getTime(), record.createdAt.getTime() + IDLE_LIMIT_MS);
+  if (endsAt <= now.getTime()) throw Unauthorized('Refresh token expired');
   const user = await UserModel.findById(record.userId);
   if (!user || user.status !== 'active') throw Unauthorized('Account is not active');
-  const tokens = await issueTokens(user, client, record.family);
+  const tokens = await issueTokens(user, client, record.family, new Date(Math.max(endsAt, now.getTime() - idleMs + IDLE_LIMIT_MS)));
   if (record.replacedByHash === 'pending') await RefreshTokenModel.updateOne({ _id: record._id }, { $set: { replacedByHash: sha256(tokens.refreshToken) } });
   return { user: publicUser(user.toObject()), ...tokens };
 };

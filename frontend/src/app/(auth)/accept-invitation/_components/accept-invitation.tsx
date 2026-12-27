@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, PasswordInput } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api-client';
 import { startSession } from '@/lib/auth';
 import { acceptSchema } from '@/schemas/auth';
@@ -31,9 +31,9 @@ export function AcceptInvitation() {
       <div><h1 className="text-xl font-semibold">Join your team</h1><p className="mt-1 text-sm text-muted">Set up your account to accept the invitation.</p></div>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <Field label="Full name" error={errors.fullName?.message}><Input autoComplete="name" {...register('fullName')} /></Field>
-      <Field label="Password" error={errors.password?.message}><Input type="password" autoComplete="new-password" {...register('password')} /></Field>
-      <Field label="Confirm password" error={errors.confirm?.message}><Input type="password" autoComplete="new-password" {...register('confirm')} /></Field>
-      <Button type="submit" className="w-full" loading={isSubmitting}>AcceptInvitation invitation</Button>
+      <Field label="Password" error={errors.password?.message}><PasswordInput autoComplete="new-password" {...register('password')} /></Field>
+      <Field label="Confirm password" error={errors.confirm?.message}><PasswordInput autoComplete="new-password" {...register('confirm')} /></Field>
+      <Button type="submit" className="w-full" loading={isSubmitting}>Accept invitation</Button>
     </form>
   );
 }

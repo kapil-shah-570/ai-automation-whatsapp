@@ -1,16 +1,19 @@
 import type { CookieOptions, Request, Response } from 'express';
 import * as svc from './auth.service';
 import { ok, created } from '../../common/responses';
-import { env, isProd } from '../../config/env';
+import { isProd } from '../../config/env';
 import { audit } from '../audit-logs/audit-logs.service';
 
 export const REFRESH_COOKIE = 'aba_rt';
 export const refreshCookieOpts: CookieOptions = {
-  httpOnly: true, secure: isProd, sameSite: 'lax', path: '/api/v1/auth', maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400_000,
+  httpOnly: true, secure: isProd, sameSite: 'lax', path: '/api/v1/auth',
 };
 export const client = (req: Request) => ({ ip: req.ip, userAgent: req.get('user-agent')?.slice(0, 300) });
-export const sendSession = (res: Response, r: { user: unknown; accessToken: string; refreshToken: string }, status = 200) => {
-  res.cookie(REFRESH_COOKIE, r.refreshToken, refreshCookieOpts);
+/** The cookie lives exactly as long as the session. */
+export const setRefreshCookie = (res: Response, r: { refreshToken: string; refreshExpiresAt: Date }) =>
+  res.cookie(REFRESH_COOKIE, r.refreshToken, { ...refreshCookieOpts, maxAge: Math.max(0, r.refreshExpiresAt.getTime() - Date.now()) });
+export const sendSession = (res: Response, r: { user: unknown; accessToken: string; refreshToken: string; refreshExpiresAt: Date }, status = 200) => {
+  setRefreshCookie(res, r);
   return (status === 201 ? created : ok)(res, { user: r.user, accessToken: r.accessToken });
 };
 
@@ -21,7 +24,8 @@ export const resendSignupCode = async (req: Request, res: Response) => { res.jso
 export const login = async (req: Request, res: Response) => sendSession(res, await svc.login(req.body.email, req.body.password, client(req)));
 export const refresh = async (req: Request, res: Response) => {
   try {
-    sendSession(res, await svc.refresh(req.cookies?.[REFRESH_COOKIE], client(req)));
+    const idle = Number(req.body?.idleMs);
+    sendSession(res, await svc.refresh(req.cookies?.[REFRESH_COOKIE], client(req), Number.isFinite(idle) && idle > 0 ? idle : 0));
   } catch (err) {
     res.clearCookie(REFRESH_COOKIE, { path: refreshCookieOpts.path });
     throw err;

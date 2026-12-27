@@ -1,6 +1,6 @@
 'use client';
 import { useForm } from 'react-hook-form';
-import { Button, Card, CardBody, CardHeader, Field, Input, Switch } from '@/components/ui';
+import { Button, Card, CardBody, CardHeader, Field, Input, PasswordInput, Switch } from '@/components/ui';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import { loadSession } from '@/lib/auth';
@@ -47,8 +47,8 @@ export function ProfileTab() {
           <CardHeader title="Change password" />
           <CardBody>
             <form className="space-y-4" onSubmit={pw.handleSubmit((v) => changePw.mutate(v))}>
-              <Field label="Current password"><Input type="password" autoComplete="current-password" {...pw.register('currentPassword', { required: true })} /></Field>
-              <Field label="New password" hint="10+ chars, upper & lower case, number"><Input type="password" autoComplete="new-password" {...pw.register('newPassword', { required: true })} /></Field>
+              <Field label="Current password"><PasswordInput autoComplete="current-password" {...pw.register('currentPassword', { required: true })} /></Field>
+              <Field label="New password" hint="10+ chars, upper & lower case, number"><PasswordInput autoComplete="new-password" {...pw.register('newPassword', { required: true })} /></Field>
               <Button type="submit" loading={changePw.isPending}>Change password</Button>
             </form>
           </CardBody>

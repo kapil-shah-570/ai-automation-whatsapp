@@ -58,6 +58,34 @@ describe('auth', () => {
     for (const r of [a!, b!]) expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', ([] as string[]).concat(r.headers['set-cookie']))).status).toBe(200);
   });
 
+  it('keeps people who use the app signed in, and signs out after 7 days without use', async () => {
+    const DAY = 86400_000;
+    const cookies = (r: request.Response) => ([] as string[]).concat(r.headers['set-cookie']);
+    const renew = (c: string[], idleMs?: number) => request(app).post('/api/v1/auth/refresh').set('Cookie', c).send(idleMs === undefined ? {} : { idleMs });
+    const daysLeft = async (c: string[]) => ((await RefreshTokenModel.findOne({ tokenHash: rtHash(c) }).lean())!.expiresAt.getTime() - Date.now()) / DAY;
+    const { cookie } = await registerOrg();
+    expect(await daysLeft(cookie)).toBeCloseTo(7, 1);
+    // Six quiet days, then used again: a full week from now.
+    await RefreshTokenModel.updateOne({ tokenHash: rtHash(cookie) }, { expiresAt: new Date(Date.now() + DAY) });
+    const used = cookies(await renew(cookie, 0));
+    expect(await daysLeft(used)).toBeCloseTo(7, 1);
+    // An open tab renewing by itself does not extend past a week from the last real use.
+    await RefreshTokenModel.updateOne({ tokenHash: rtHash(used) }, { expiresAt: new Date(Date.now() + DAY) });
+    const tab = await renew(used, 6 * DAY);
+    expect(tab.status).toBe(200);
+    expect(await daysLeft(cookies(tab))).toBeCloseTo(1, 1);
+    expect(Number(cookies(tab).join(';').match(/Max-Age=(\d+)/)![1]) / 86400).toBeCloseTo(1, 1);
+    // The week is over: sign in again.
+    await RefreshTokenModel.updateOne({ tokenHash: rtHash(cookies(tab)) }, { expiresAt: new Date(Date.now() - 1000) });
+    expect((await renew(cookies(tab), 0)).status).toBe(401);
+  });
+
+  it('applies the 7 days to sessions that started with a longer limit', async () => {
+    const { cookie } = await registerOrg();
+    await RefreshTokenModel.collection.updateOne({ tokenHash: rtHash(cookie) }, { $set: { createdAt: new Date(Date.now() - 8 * 86400_000), expiresAt: new Date(Date.now() + 22 * 86400_000) } });
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', cookie)).status).toBe(401);
+  });
+
   it('resets password via token', async () => {
     const email = `reset${uniq()}@t.dev`;
     await registerOrg({ email });

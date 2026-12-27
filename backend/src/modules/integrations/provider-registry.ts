@@ -41,6 +41,8 @@ export interface ProviderDefinition {
   /** For multi-account providers: the field whose value names the account (e.g. the sender address), so users never type an "account key". */
   accountKeyFrom?: string;
   lookupKey?: (config: Record<string, unknown>) => string | undefined;
+  /** Runs after a connection is saved and its test passed (e.g. registering a webhook). Must not throw. */
+  afterConnect?: (organizationId: string) => Promise<void>;
   test: (credentials: Record<string, any>, config: Record<string, any>) => Promise<TestResult>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 

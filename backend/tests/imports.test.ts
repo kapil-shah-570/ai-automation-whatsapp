@@ -81,6 +81,24 @@ describe('customer import', () => {
     expect((await CustomerModel.findOne({ email: 'x2@t.dev' }).lean())?.companyName).toBe('Linked Co');
   });
 
+  it('reports a row whose phone and email belong to two customers, and still finishes the file', async () => {
+    const { token } = await registerOrg();
+    const mk = (b: object) => request(app).post('/api/v1/customers').set(auth(token)).send(b).expect(201);
+    await mk({ fullName: 'Phone Owner', phone: '+9779811111111' });
+    await mk({ fullName: 'Email Owner', email: 'owner@conflict.dev' });
+    await mk({ fullName: 'Fine', email: 'fine@conflict.dev' });
+    const csv = 'Name,Mobile,E-mail\nMixed,+9779811111111,owner@conflict.dev\nFine Updated,,fine@conflict.dev\nBrand New,,new@conflict.dev';
+    const up = await request(app).post('/api/v1/imports/upload').set(auth(token)).attach('file', Buffer.from(csv), 'conflict.csv');
+    const id = up.body.data._id;
+    await request(app).post(`/api/v1/imports/${id}/start`).set(auth(token)).send({ mapping: up.body.data.suggestedMapping, options: { duplicateStrategy: 'update' } }).expect(200);
+    let detail: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    await waitFor(async () => { detail = (await request(app).get(`/api/v1/imports/${id}`).set(auth(token))).body.data; return ['completed', 'failed'].includes(detail.status); });
+    expect(detail).toMatchObject({ status: 'completed', createdCount: 1, updatedCount: 1, skippedCount: 1 });
+    expect(detail.errors[0].message).toMatch(/two different customers/);
+    expect((await CustomerModel.findOne({ email: 'fine@conflict.dev' }).lean())?.fullName).toBe('Fine Updated');
+    expect((await CustomerModel.findOne({ email: 'owner@conflict.dev' }).lean())?.fullName).toBe('Email Owner');
+  });
+
   it('rejects non-spreadsheet content', async () => {
     const { token } = await registerOrg();
     const r = await request(app).post('/api/v1/imports/upload').set(auth(token)).attach('file', Buffer.from([0, 1, 2, 3, 0, 0]), 'evil.csv');

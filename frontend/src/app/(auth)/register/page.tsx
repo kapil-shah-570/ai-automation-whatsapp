@@ -7,16 +7,17 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { ArrowLeft, ArrowRight, Building2, Mail, MailCheck, RotateCw, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { GoogleButton } from '@/components/auth/google-button';
-import { Button, Field } from '@/components/ui';
+import { Button, Field, PasswordInput } from '@/components/ui';
 import { ApiError, api, errorMessage } from '@/lib/api-client';
 import { guessDialCountry } from '@/lib/dial-codes';
 import { startSession } from '@/lib/auth';
+import { useSkipIfSignedIn } from '@/hooks/use-skip-if-signed-in';
 import { cn } from '@/lib/utils';
 import { registerSchema } from '@/schemas/auth';
 import type { User } from '@/types/api';
 import { IconInput } from './_components/icon-input';
 import { PhoneField } from './_components/phone-field';
-import { PasswordInput, PasswordStrength } from './_components/password-input';
+import { PasswordStrength } from './_components/password-strength';
 import { CodeInput } from './_components/code-input';
 
 type Form = z.infer<typeof registerSchema>;
@@ -86,6 +87,7 @@ export default function RegisterPage() {
 }
 
 function DetailsStep({ defaults, onSent }: { defaults: Form | null; onSent: (p: Pending, v: Form) => void }) {
+  useSkipIfSignedIn('/dashboard');
   const [error, setError] = useState<string | null>(null);
   const { register, control, handleSubmit, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<Form>({
     resolver: zodResolver(registerSchema),

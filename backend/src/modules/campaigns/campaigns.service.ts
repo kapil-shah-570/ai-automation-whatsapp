@@ -266,7 +266,9 @@ export const setCampaignState = async (orgId: string, id: string, action: 'pause
     c.status = 'scheduled';
     c.set({ autoPaused: undefined, lastError: undefined });
     await c.save();
-    await enqueue(QUEUES.campaigns, 'dispatch', { organizationId: orgId, campaignId: id }, { idempotencyKey: `camp-dispatch-${id}-resume-${Date.now()}` });
+    // Paused before its planned time: it still goes out at that time, not the moment it is resumed.
+    const delay = !c.launchedAt && c.scheduledAt ? Math.max(0, c.scheduledAt.getTime() - Date.now()) : 0;
+    await enqueue(QUEUES.campaigns, 'dispatch', { organizationId: orgId, campaignId: id }, { idempotencyKey: `camp-dispatch-${id}-resume-${Date.now()}`, delay });
     await enqueue(QUEUES.campaigns, 'release-held', { organizationId: orgId, campaignId: id }, { idempotencyKey: `camp-release-${id}-${Date.now()}`, delay: 2000 });
     return c.toObject();
   }

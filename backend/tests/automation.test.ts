@@ -186,6 +186,23 @@ describe('automation engine', () => {
     expect((await CustomerModel.findById(cid).lean())!.tags).toContain('after-wait');
   });
 
+  it('retries a step that fails right after a wait instead of leaving the run stuck', async () => {
+    const { token } = await registerOrg();
+    await request(app).put('/api/v1/integrations/n8n').set(auth(token)).send({ accountKey: 'default', credentials: { signingSecret: 'n8n-signing-secret-123' }, config: { baseUrl: N8N } }).expect(200);
+    const wf = await createWf(token, 'Wait then call', manual([
+      { id: 'pause', type: 'wait', config: { amount: 2, unit: 'hours' } },
+      { id: 'hook', type: 'call_webhook', config: { target: 'n8n', path: 'lead' } },
+    ]));
+    const cid = await newCustomer(token, { fullName: 'Retry Customer' });
+    hookCalls.length = 0; hookResponses = [503, 200];
+    const r = await request(app).post(`${W}/${wf}/run`).set(auth(token)).send({ customerId: cid });
+    let run = await waitStatus(r.body.data.runId, 'waiting');
+    await (await getQueue(QUEUES.workflows).getJob(`wfr-${run._id}-w0-pause`))!.promote();
+    run = await waitStatus(String(run._id), 'completed');
+    expect(run.steps.map((s) => `${s.stepId}:${s.status}`)).toEqual(['pause:waiting', 'pause:success', 'hook:failed', 'hook:success']);
+    expect(hookCalls.length).toBe(2);
+  });
+
   it('pauses for approval and follows the decision', async () => {
     const { token } = await registerOrg();
     const wf = await createWf(token, 'Approval', manual([

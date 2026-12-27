@@ -1,9 +1,12 @@
+'use client';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
+import { useSignedIn } from '@/hooks/use-signed-in';
 import { SITE } from '@/config/site';
 
 /** Other ways to reach us. Email, phone and address appear only when set in the site settings. */
 export function ContactChannels() {
+  const signedIn = useSignedIn();
   const { email, phone, address, hours } = SITE.contact;
   const rows = [
     email && { label: 'Email', value: email, href: `mailto:${email}` },
@@ -23,10 +26,10 @@ export function ContactChannels() {
           </div>
         ))}
       </dl>
-      <Link href="/login" className="group mt-8 flex items-center justify-between rounded-2xl border border-default p-5 transition hover:border-[var(--text)]">
+      <Link href={signedIn ? '/dashboard' : '/login'} className="group mt-8 flex items-center justify-between rounded-2xl border border-default p-5 transition hover:border-[var(--text)]">
         <span>
-          <span className="block font-medium">Already a customer?</span>
-          <span className="text-sm text-muted">Sign in to reach your workspace and team.</span>
+          <span className="block font-medium">{signedIn ? 'You are signed in' : 'Already a customer?'}</span>
+          <span className="text-sm text-muted">{signedIn ? 'Open your dashboard.' : 'Sign in to reach your workspace and team.'}</span>
         </span>
         <ArrowUpRight className="h-5 w-5 text-muted transition group-hover:text-default" />
       </Link>

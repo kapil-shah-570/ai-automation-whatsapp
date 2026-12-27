@@ -6,23 +6,20 @@ import { authenticate, authorize } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import { asyncHandler as h } from '../../common/utils/async-handler';
 import { ok, created } from '../../common/responses';
-import { NotFound } from '../../common/errors';
+import { BadRequest, NotFound } from '../../common/errors';
 import { pageMeta, paginationSchema, toSkip } from '../../common/utils/pagination';
 import { env } from '../../config/env';
 import { IntegrationLogModel, IntegrationModel } from '../integrations/integration.model';
 import { getIntegration } from '../integrations/integrations.service';
 import { MessageModel } from '../conversations/message.model';
 import { WhatsAppTemplateModel } from './whatsapp-template.model';
-import { waClient, type WaConfig, type WaCredentials } from './whatsapp.client';
+import { waClient, WhatsAppApiError, type WaConfig, type WaCredentials } from './whatsapp.client';
 import { createTemplate, deleteTemplate, getTemplate, submitInstantTemplate, queueWhatsAppMessage, syncTemplates, updateTemplate, USABLE_STATUSES } from './whatsapp.service';
 import { assertOwnsOrAdmin, ownsOrAdmin } from '../../common/utils/ownership';
 import { audit } from '../audit-logs/audit-logs.service';
 import { maskSecret, randomToken, decryptJson } from '../../common/utils/crypto';
 import { WebhookStateModel } from '../webhooks/webhook-state.model';
-
-/** The address Meta calls, built from the public backend address (API_PUBLIC_URL). */
-export const whatsappCallbackUrl = () => `${env.API_PUBLIC_URL.replace(/\/$/, '')}/api/webhooks/whatsapp`;
-const isPublicUrl = (u: string) => /^https:\/\//.test(u) && !/\/\/(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.)/.test(u);
+import { connectWebhook, isPublicUrl, whatsappCallbackUrl } from './webhook-setup';
 
 export const whatsappRouter = Router();
 whatsappRouter.use(authenticate);
@@ -62,6 +59,15 @@ whatsappRouter.get('/webhook', authorize('whatsapp:manage'), h(async (req, res) 
   });
 }));
 
+/** Sets up the webhook in Meta (callback URL, verify token, fields, account link) without anyone opening Meta. */
+whatsappRouter.post('/webhook/connect', authorize('whatsapp:manage'), validate({ body: z.object({ replace: z.boolean().optional() }) }), h(async (req, res) => {
+  const r = await connectWebhook(req.auth!.orgId, { replace: req.body.replace }).catch((e: unknown) => {
+    throw e instanceof WhatsAppApiError ? BadRequest(`Meta refused the webhook setup: ${e.message}`) : e;
+  });
+  if (r.connected) await audit(req, 'whatsapp.webhook_connected', 'integration', undefined, { callbackUrl: r.callbackUrl });
+  ok(res, r);
+}));
+
 /** Generate (or regenerate) this organization's verify token. Meta must verify the callback again afterwards. */
 whatsappRouter.post('/webhook/token', authorize('whatsapp:manage'), h(async (req, res) => {
   const token = randomToken(24);
@@ -95,12 +101,13 @@ const templateCategory = z.enum(['MARKETING', 'UTILITY', 'AUTHENTICATION']);
 whatsappRouter.get('/health', authorize('campaigns:read'), h(async (req, res) => {
   const orgId = new Types.ObjectId(req.auth!.orgId);
   const weekAgo = new Date(Date.now() - 7 * 86400_000);
-  const [testNumberRefusals, lastInbound, delivered] = await Promise.all([
+  const [integ, testNumberRefusals, lastInbound, delivered] = await Promise.all([
+    IntegrationModel.findOne({ organizationId: orgId, provider: 'whatsapp' }).select('config').lean(),
     MessageModel.countDocuments({ organizationId: orgId, channel: 'whatsapp', 'error.code': '131030', createdAt: { $gte: weekAgo } }),
     MessageModel.findOne({ organizationId: orgId, channel: 'whatsapp', direction: 'inbound' }).sort({ createdAt: -1 }).select('createdAt').lean(),
     MessageModel.exists({ organizationId: orgId, channel: 'whatsapp', direction: 'outbound', status: { $in: ['delivered', 'read'] }, createdAt: { $gte: weekAgo } }),
   ]);
-  ok(res, { testNumberLikely: testNumberRefusals > 0 && !delivered, testNumberRefusals, everReceived: !!lastInbound, lastInboundAt: lastInbound?.createdAt ?? null });
+  ok(res, { testNumberLikely: integ?.config?.verified?.verifiedName === 'Test Number' || (testNumberRefusals > 0 && !delivered), testNumberRefusals, everReceived: !!lastInbound, lastInboundAt: lastInbound?.createdAt ?? null });
 }));
 
 /** Templates: anyone who can write campaigns creates them (no approval in this app; Meta reviews them). Creators edit and delete their own, admins any. */

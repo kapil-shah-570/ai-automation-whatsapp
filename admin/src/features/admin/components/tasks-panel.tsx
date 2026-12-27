@@ -24,7 +24,7 @@ export const TasksPanel = ({ team, initialAssignee, initialDue }: { team: TeamMe
   const bulk = useMutationToast((v: { action: string; assignedTo?: string | null }) => api.post<{ modified: number }>('/admin/tasks/bulk', { ids: selected, ...v }), {
     success: (r) => `${r.modified} task(s) updated`, invalidate: INVALIDATE, onSuccess: () => setSelected([]),
   });
-  const create = useMutationToast(() => api.post('/tasks', { title: draft.title, assignedTo: draft.assignedTo || undefined, dueAt: draft.dueAt || undefined }), {
+  const create = useMutationToast(() => api.post('/tasks', { title: draft.title, assignedTo: draft.assignedTo || undefined, dueAt: draft.dueAt ? new Date(draft.dueAt).toISOString() : undefined }), {
     success: 'Task assigned', invalidate: INVALIDATE, onSuccess: () => setDraft({ title: '', assignedTo: '', dueAt: '' }),
   });
 

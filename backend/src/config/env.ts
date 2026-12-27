@@ -23,7 +23,8 @@ const schema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   JWT_ACCESS_TTL: z.string().default('15m'),
-  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
+  /** Days without any use after which a person must sign in again. Using the app starts the count again, so daily users stay signed in. */
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().positive().default(7),
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex chars'),
   MULTI_TENANT: bool('true'),
   SMTP_HOST: z.string().optional().default(''),

@@ -111,6 +111,7 @@ export const upsertIntegration = async (orgId: string, actorId: string, provider
     { upsert: true, returnDocument: 'after', runValidators: true },
   ).select('+credentials').lean();
   await logIntegration(orgId, provider, 'connect', result.ok, result.message);
+  if (result.ok) await def.afterConnect?.(orgId);
   return { integration: toPublic(doc!, creds), test: result };
 };
 

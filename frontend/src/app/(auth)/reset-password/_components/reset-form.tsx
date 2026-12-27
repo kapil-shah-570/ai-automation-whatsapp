@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, PasswordInput } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api-client';
 import { resetSchema } from '@/schemas/auth';
 
@@ -22,8 +22,8 @@ export function ResetForm() {
     <form onSubmit={handleSubmit(async (v) => { try { await api.post('/auth/reset-password', { token, password: v.password }); setDone(true); } catch (e) { setError(errorMessage(e)); } })} className="space-y-4" noValidate>
       <h1 className="text-xl font-semibold">Choose a new password</h1>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      <Field label="New password" error={errors.password?.message}><Input type="password" autoComplete="new-password" {...register('password')} /></Field>
-      <Field label="Confirm password" error={errors.confirm?.message}><Input type="password" autoComplete="new-password" {...register('confirm')} /></Field>
+      <Field label="New password" error={errors.password?.message}><PasswordInput autoComplete="new-password" {...register('password')} /></Field>
+      <Field label="Confirm password" error={errors.confirm?.message}><PasswordInput autoComplete="new-password" {...register('confirm')} /></Field>
       <Button type="submit" className="w-full" loading={isSubmitting}>Update password</Button>
     </form>
   );
