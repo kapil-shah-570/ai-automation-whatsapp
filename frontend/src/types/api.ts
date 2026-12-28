@@ -57,7 +57,10 @@ export interface IntegrationField {
   key: string; label: string; secret?: boolean; required?: boolean; hint?: string; placeholder?: string;
   type?: 'text' | 'email' | 'url' | 'number' | 'select' | 'toggle' | 'date'; options?: { value: string; label: string }[]; advanced?: boolean;
 }
-export interface IntegrationPreset { key: string; label: string; values: Record<string, string | number | boolean>; note?: string; ask?: string[] }
+export interface IntegrationPreset { key: string; label: string; values: Record<string, string | number | boolean>; note?: string; ask?: string[]; group?: 'mailbox' | 'service' }
+/** POST /integrations/email/detect: mail server settings found from an email address. */
+export interface MailSettings { preset: string; config: Record<string, string | number | boolean> }
+export interface MailDetectResult { found: boolean; label?: string; message: string; warning?: boolean; smtp?: MailSettings; inbox?: MailSettings }
 export interface IntegrationCatalogItem {
   provider: string; label: string; category: 'ai' | 'messaging' | 'email' | 'inbox' | 'social' | 'automation' | 'leads'; description: string; badge?: string;
   fields: IntegrationField[]; steps: { text: string; url?: string }[]; presets: IntegrationPreset[]; requirements: string[]; docsUrl?: string;

@@ -25,7 +25,7 @@ export const resendProvider: ProviderDefinition = {
   test: async (c, cfg) => {
     const domain = String(cfg.fromEmail ?? '').split('@')[1]?.toLowerCase() ?? '';
     // Resend only sends from domains you own and verified; public mailbox domains are always refused.
-    if (FREE_MAIL_DOMAINS.has(domain)) return { ok: false, message: `Resend cannot send from @${domain} addresses. Add your own domain at resend.com/domains, verify it, and send from an address like hello@yourbusiness.com. (Or use "Email (SMTP)" with your Gmail and an App password, up to about 500 a day.)` };
+    if (FREE_MAIL_DOMAINS.has(domain)) return { ok: false, message: `Resend cannot send from @${domain} addresses. Add your own domain at resend.com/domains, verify it, and send from an address like hello@yourbusiness.com. (Or use "Any email account" with your Gmail and an App password, up to about 500 a day.)` };
     const r = await httpJson('https://api.resend.com/domains', { headers: { Authorization: `Bearer ${c.apiKey}` } });
     if (r.status === 401 && /restricted/i.test(JSON.stringify(r.data))) return { ok: true, message: 'Resend sending-only key accepted (domain could not be checked with this key)' };
     if (!r.ok) return { ok: false, message: `Resend: ${r.data?.message ?? r.status}` };

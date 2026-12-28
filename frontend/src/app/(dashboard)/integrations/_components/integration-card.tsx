@@ -4,10 +4,10 @@ import { Badge, Button, Card, CardBody } from '@/components/ui';
 import { formatDateTime, timeAgo } from '@/lib/utils';
 import type { Integration, IntegrationCatalogItem } from '@/types/api';
 
-/** One service (e.g. "Email (SMTP)") with its connected accounts and actions. */
+/** One service (e.g. "Any email account") with its connected accounts and actions. */
 export function IntegrationCard({ def, accounts, onConnect, onEdit, onTest, onDisconnect, testingId }: {
   def: IntegrationCatalogItem; accounts: Integration[]; testingId?: string;
-  onConnect: () => void; onEdit: (i: Integration) => void; onTest: (i: Integration) => void; onDisconnect: (i: Integration) => void;
+  onConnect: (preset?: string) => void; onEdit: (i: Integration) => void; onTest: (i: Integration) => void; onDisconnect: (i: Integration) => void;
 }) {
   const ok = accounts.some((a) => a.status === 'connected');
   return (
@@ -20,6 +20,14 @@ export function IntegrationCard({ def, accounts, onConnect, onEdit, onTest, onDi
           </div>
           {accounts.length ? (ok ? <Badge tone="green">Connected</Badge> : <Badge tone="red">Needs attention</Badge>) : <Badge>Not connected</Badge>}
         </div>
+        {def.presets.length > 1 && (
+          <div className="flex flex-wrap gap-1.5">
+            {def.presets.slice(0, 7).map((p) => (
+              <button key={p.key} type="button" onClick={() => onConnect(p.key)} className="rounded-full border border-default px-2.5 py-1 text-xs hover:border-brand-400 hover:text-brand-600">{p.label}</button>
+            ))}
+            <button type="button" onClick={() => onConnect('other')} className="rounded-full border border-default px-2.5 py-1 text-xs hover:border-brand-400 hover:text-brand-600">Any other…</button>
+          </div>
+        )}
         {accounts.map((i) => (
           <div key={i.id} className="rounded-lg bg-surface-2 p-3 text-xs">
             <p className="flex items-center gap-1.5 text-sm font-medium">
@@ -38,7 +46,7 @@ export function IntegrationCard({ def, accounts, onConnect, onEdit, onTest, onDi
       </CardBody>
       {(!accounts.length || def.multiAccount) && (
         <div className="border-t border-default px-5 py-3">
-          <Button size="sm" variant={accounts.length ? 'outline' : 'primary'} onClick={onConnect}><Plug className="h-3.5 w-3.5" /> {accounts.length ? 'Add another' : 'Connect'}</Button>
+          <Button size="sm" variant={accounts.length ? 'outline' : 'primary'} onClick={() => onConnect()}><Plug className="h-3.5 w-3.5" /> {accounts.length ? 'Add another' : 'Connect'}</Button>
         </div>
       )}
     </Card>

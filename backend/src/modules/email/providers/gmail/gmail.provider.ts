@@ -7,7 +7,7 @@ import { gmailAccessToken } from './gmail.sender';
 /** Gmail API with an OAuth refresh token (for developers). */
 export const gmailProvider: ProviderDefinition = {
   provider: 'gmail', label: 'Gmail API (for developers)', category: 'email', multiAccount: true, accountKeyFrom: 'fromEmail',
-  description: 'Send through Google using OAuth. Most people should use "Email (SMTP)" with the Gmail option instead.',
+  description: 'Send through Google using OAuth. Most people should use "Any email account" with the Gmail option instead.',
   credentialsSchema: z.object({ clientId: z.string().min(10), clientSecret: z.string().min(10), refreshToken: z.string().min(10) }),
   configSchema: senderConfig,
   fields: [

@@ -9,6 +9,6 @@ import { GmailDelivery } from './gmail';
 export function ProviderDelivery({ account: a }: { account: EmailAccount }) {
   if (a.webhookUrl) return a.provider === 'ses' ? <SesDelivery webhookUrl={a.webhookUrl} /> : <ResendDelivery webhookUrl={a.webhookUrl} />;
   if (a.provider === 'smtp') return <SmtpDelivery />;
-  if (a.provider === 'gmail') return <GmailDelivery />;
+  if (a.provider === 'gmail' || a.provider === 'microsoft') return <GmailDelivery />;
   return <p className="text-xs text-muted" />;
 }

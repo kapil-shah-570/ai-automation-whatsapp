@@ -136,7 +136,7 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
       {integrations.data && missing.length > 0 && (
         <div className="mb-4"><NotConfiguredBanner title={`${missing.map(channelLabel).join(' and ')} not connected yet`} action={<Link href="/integrations"><Button size="sm">Connect now</Button></Link>}>
           {missing.includes('whatsapp') && 'Connect your WhatsApp Business number (3 details from Meta). '}
-          {missing.includes('email') && 'Connect an email sender: Gmail for a few hundred a day, Resend or Amazon SES for thousands.'}
+          {missing.includes('email') && 'Connect an email sender: Gmail, cPanel or any mailbox for a few hundred a day, Resend or Amazon SES for thousands.'}
         </NotConfiguredBanner></div>
       )}
 

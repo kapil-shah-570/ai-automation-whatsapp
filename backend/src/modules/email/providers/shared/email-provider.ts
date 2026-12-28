@@ -25,6 +25,8 @@ export const senderConfig = z.object({
   fromEmail: z.email(), fromName: z.string().max(100).optional(), replyTo: z.email().optional().or(z.literal('')),
   /** Inbox placement: max sends per day (0/empty = no limit), warm-up ramp for new domains, DKIM selector for the DNS check. */
   dailyLimit: z.union([z.coerce.number().int().min(0).max(5_000_000), z.literal('')]).optional(),
+  /** Bulk emails per hour (web hosts such as cPanel count per hour and refuse the rest). */
+  hourlyLimit: z.union([z.coerce.number().int().min(0).max(1_000_000), z.literal('')]).optional(),
   warmup: z.union([z.boolean(), z.enum(['true', 'false', ''])]).optional(),
   warmupStartedAt: z.string().optional(),
   dkimSelector: z.string().max(63).regex(/^[a-zA-Z0-9._-]*$/, 'Letters, numbers, dots and dashes only').optional(),
@@ -37,6 +39,7 @@ export const senderFields: ProviderField[] = [
   { key: 'replyTo', label: 'Replies go to (optional)', type: 'email', advanced: true, hint: 'Leave empty to receive replies at the "send from" address' },
   { key: 'warmup', label: 'Warm up this address (new domain or new sender)', type: 'toggle', advanced: true, hint: 'Starts at 50 emails a day and grows daily to 50,000 over about 3 weeks. Extra emails wait for the next day automatically. Recommended for the first month.' },
   { key: 'dailyLimit', label: 'Daily sending limit', type: 'number', advanced: true, placeholder: 'No limit', hint: 'Bulk emails above this number wait until tomorrow. Replies to customers are never held back.' },
+  { key: 'hourlyLimit', label: 'Hourly sending limit', type: 'number', advanced: true, placeholder: 'No limit', hint: 'Bulk emails are spread out evenly so they stay under this number. Web hosting (cPanel) often allows 100 to 500 an hour.' },
   { key: 'sendRatePerSecond', label: 'Emails per second', type: 'number', advanced: true, placeholder: 'Automatic', hint: 'How fast bulk emails leave this sender. Automatic: Resend 2/s, Amazon SES 10/s, mailboxes 1/s. Raise only if your provider allows more (e.g. a paid Resend plan or a higher SES rate).' },
   { key: 'dkimSelector', label: 'DKIM selector (for the inbox check)', advanced: true, placeholder: 'e.g. google, s1, resend', hint: 'Only needed if the inbox check cannot find your DKIM key' },
 ];

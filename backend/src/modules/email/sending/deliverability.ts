@@ -1,4 +1,5 @@
 import dns from 'node:dns/promises';
+import { hostByDomain } from '../providers/shared/mail-hosts';
 
 /**
  * Inbox placement helpers: sender-domain DNS checks (SPF, DKIM, DMARC, MX), a spam-content check,
@@ -32,7 +33,7 @@ const profileFor = (provider: string, cfg: Record<string, unknown>): SenderProfi
   if (provider === 'resend') return { name: 'Resend', spf: ['amazonses.com'], dkimSelectors: ['resend'], spfOn: (d) => `send.${d}` };
   if (provider === 'ses') return { name: 'Amazon SES', spf: ['amazonses.com'], dkimSelectors: [], dkimNote: 'Amazon SES signs with three CNAME keys unique to your account. In the AWS console open Verified identities and check that DKIM shows "Successful".' };
   if (provider === 'gmail' || /gmail|google/.test(host)) return { name: 'Google Workspace', spf: ['_spf.google.com'], dkimSelectors: ['google'] };
-  if (/office365|outlook/.test(host)) return { name: 'Microsoft 365', spf: ['spf.protection.outlook.com'], dkimSelectors: ['selector1', 'selector2'] };
+  if (provider === 'microsoft' || /office365|outlook/.test(host)) return { name: 'Microsoft 365', spf: ['spf.protection.outlook.com'], dkimSelectors: ['selector1', 'selector2'] };
   if (/zoho/.test(host)) return { name: 'Zoho Mail', spf: ['zoho'], dkimSelectors: ['zmail', 'zoho', 'default'] };
   if (/hostinger/.test(host)) return { name: 'Hostinger', spf: ['hostinger'], dkimSelectors: ['hostingermail1', 'hostingermail2', 'hostingermail-a', 'hostingermail-b', 'hostingermail-c'] };
   if (/titan/.test(host)) return { name: 'Titan', spf: ['titan.email'], dkimSelectors: ['titan1', 'titan2', 'default'] };
@@ -53,11 +54,11 @@ export const checkSenderDomain = async (fromEmail: string, provider: string, cfg
 
   if (FREE_MAIL_DOMAINS.has(domain)) {
     // Sending a gmail.com address through Google's own servers passes DMARC but is capped and not meant for bulk.
-    const viaOwnServer = provider === 'gmail' || ((provider === 'smtp' || provider === 'mailbox') && profile.name === 'Google Workspace' && /gmail/.test(domain));
+    const viaOwnServer = provider === 'gmail' || ((provider === 'smtp' || provider === 'mailbox') && hostByDomain(domain)?.smtp.values.host === String(cfg.host ?? cfg.smtpHost ?? '').toLowerCase());
     checks.push({
       key: 'own_domain', label: 'Your own domain', status: viaOwnServer ? 'warn' : 'fail',
       detail: viaOwnServer
-        ? `@${domain} mailboxes are limited to about 500 emails a day and are not meant for bulk sending.`
+        ? `@${domain} mailboxes are limited to a few hundred emails a day and are not meant for bulk sending.`
         : `Bulk email "from" @${domain} sent through ${profile.name} fails ${domain}'s DMARC policy and goes to spam or is rejected.`,
       fix: 'Send from an address on your own domain (for example hello@yourbusiness.com) and verify that domain with your sending service.',
     });
@@ -192,9 +193,11 @@ export const WARMUP_SCHEDULE = [50, 100, 200, 350, 500, 750, 1000, 1500, 2000, 3
 const mailboxDefaultLimit = (provider: string, cfg: Record<string, unknown>) => {
   const host = String(cfg.host ?? '').toLowerCase();
   const from = String(cfg.fromEmail ?? cfg.address ?? '').toLowerCase();
-  if (provider !== 'smtp' && provider !== 'mailbox' && provider !== 'gmail') return null;
+  if (provider !== 'smtp' && provider !== 'mailbox' && provider !== 'gmail' && provider !== 'microsoft') return null;
   if (provider === 'gmail' || /gmail|google/.test(host)) return from.endsWith('@gmail.com') || from.endsWith('@googlemail.com') ? { cap: 450, reason: 'Free Gmail accounts can send about 500 emails a day' } : { cap: 1800, reason: 'Google Workspace allows about 2,000 emails a day per user' };
-  if (/office365|outlook/.test(host)) return { cap: 9000, reason: 'Microsoft 365 allows 10,000 recipients a day per mailbox' };
+  if (provider === 'microsoft' || /office365|outlook/.test(host)) return { cap: 9000, reason: 'Microsoft 365 allows 10,000 recipients a day per mailbox' };
+  if (/yahoo|aol|yandex/.test(host)) return { cap: 450, reason: 'This mailbox service allows about 500 emails a day' };
+  if (/mail\.me\.com/.test(host)) return { cap: 900, reason: 'iCloud Mail allows about 1,000 emails a day' };
   if (/hostinger|titan|zoho/.test(host)) return { cap: 900, reason: 'Business mailboxes at this host are limited to roughly 1,000 emails a day' };
   return null;
 };
@@ -211,6 +214,8 @@ export const dailyCapFor = (provider: string, cfg: Record<string, unknown>, now 
   const options: { cap: number; reason: string; warmupDay?: number }[] = [];
   const set = Number(cfg.dailyLimit);
   if (Number.isFinite(set) && set > 0) options.push({ cap: Math.floor(set), reason: 'Daily limit set on this connection' });
+  const hourly = Number(cfg.hourlyLimit);
+  if (Number.isFinite(hourly) && hourly > 0) options.push({ cap: Math.floor(hourly) * 24, reason: `Hourly limit of ${Math.floor(hourly)} set on this connection` });
   if (cfg.warmup === true || cfg.warmup === 'true') {
     const day = warmupDay(cfg.warmupStartedAt as string | undefined, now);
     if (day < WARMUP_SCHEDULE.length) options.push({ cap: WARMUP_SCHEDULE[day]!, reason: `Warm-up day ${day + 1} of ${WARMUP_SCHEDULE.length}`, warmupDay: day + 1 });

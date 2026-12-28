@@ -17,7 +17,7 @@ export function AccountsTab() {
     <div className="space-y-6">
       {!q.data?.some((a) => a.status === 'connected') && (
         <NotConfiguredBanner title="No email sender connected" action={<Link href="/integrations"><Button size="sm">Go to Connections</Button></Link>}>
-          Connect SMTP, Gmail, Resend or Amazon SES to send email. Messages are only marked as sent after the provider accepts them.
+          Connect Gmail, cPanel or any other mailbox, or Resend or Amazon SES, to send email. Messages are only marked as sent after the provider accepts them.
         </NotConfiguredBanner>
       )}
       <EmailStats />

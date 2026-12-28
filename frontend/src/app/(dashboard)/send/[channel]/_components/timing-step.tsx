@@ -30,7 +30,7 @@ export function TimingStep({ n, channels, recipients, when, setWhen, at, setAt, 
         <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-muted">
           <li>Nothing is sent during quiet hours (Settings → Policies). Messages wait and go out automatically afterwards.</li>
           {channels.includes('whatsapp') && <li>WhatsApp: Meta limits how many people one number can message per day (250 → 1,000 → 10,000 → 100,000 as your quality grows). 5,000 a day needs the 10,000 level.</li>}
-          {channels.includes('email') && <li>Email: thousands per day need Amazon SES or Resend with your own domain. Gmail allows about 500 a day.</li>}
+          {channels.includes('email') && <li>Email: thousands per day need Amazon SES or Resend with your own domain. Gmail allows about 500 a day; cPanel hosting often 100 to 500 an hour.</li>}
         </ul>
       </div>
     </SendStep>

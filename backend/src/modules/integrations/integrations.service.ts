@@ -82,7 +82,9 @@ export const upsertIntegration = async (orgId: string, actorId: string, provider
   const prevCreds = existing?.credentials ? decryptJson<Record<string, unknown>>(existing.credentials) : {};
   const mergedCreds = { ...prevCreds, ...Object.fromEntries(Object.entries(input.credentials ?? {}).filter(([, v]) => v !== '' && v !== undefined && v !== null)) };
   const credsR = def.credentialsSchema.safeParse(mergedCreds);
-  const configR = def.configSchema.safeParse({ ...(existing?.config ?? {}), ...(input.config ?? {}) });
+  // null = the person emptied this field: drop the stored value.
+  const mergedConfig = Object.fromEntries(Object.entries({ ...(existing?.config ?? {}), ...(input.config ?? {}) }).filter(([, v]) => v !== null));
+  const configR = def.configSchema.safeParse(mergedConfig);
   if (!credsR.success || !configR.success) {
     // Plain-language errors that name the form field ("Password is required"), not the internal key.
     const issues = [...(credsR.error?.issues ?? []), ...(configR.error?.issues ?? [])];

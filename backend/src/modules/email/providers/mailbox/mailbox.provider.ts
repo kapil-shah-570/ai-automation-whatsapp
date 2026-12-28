@@ -5,6 +5,8 @@ import { logger } from '../../../../common/logger';
 import { z } from 'zod';
 import { registerProvider } from '../../../integrations/provider-registry';
 import type { OutgoingEmail } from '../shared/email-provider';
+import { IMAP_PRESETS } from '../shared/mail-hosts';
+import { explainMailError } from '../shared/mail-errors';
 import { sendViaSmtp, smtpSingle, type SmtpSettings } from '../smtp';
 
 /**
@@ -61,17 +63,10 @@ export const registerMailboxProvider = () => registerProvider({
     { key: 'smtpHost', label: 'Outgoing server (SMTP)', advanced: true, placeholder: 'smtp.yourprovider.com' },
     { key: 'smtpPort', label: 'SMTP port', type: 'number', advanced: true, placeholder: '465' },
   ],
-  presets: [
-    { key: 'gmail', label: 'Gmail / Google Workspace', values: { imapHost: 'imap.gmail.com', imapPort: 993, smtpHost: 'smtp.gmail.com', smtpPort: 465 }, note: 'Turn on 2-Step Verification, then create an App password at myaccount.google.com/apppasswords and use it as the password.' },
-    { key: 'zoho', label: 'Zoho Mail', values: { imapHost: 'imap.zoho.com', imapPort: 993, smtpHost: 'smtp.zoho.com', smtpPort: 465 }, note: 'Enable IMAP access in Zoho Mail settings. Use an app-specific password if 2-factor login is on.' },
-    { key: 'hostinger', label: 'Hostinger', values: { imapHost: 'imap.hostinger.com', imapPort: 993, smtpHost: 'smtp.hostinger.com', smtpPort: 465 } },
-    { key: 'titan', label: 'Titan (GoDaddy, Namecheap…)', values: { imapHost: 'imap.titan.email', imapPort: 993, smtpHost: 'smtp.titan.email', smtpPort: 465 } },
-    { key: 'yahoo', label: 'Yahoo Mail', values: { imapHost: 'imap.mail.yahoo.com', imapPort: 993, smtpHost: 'smtp.mail.yahoo.com', smtpPort: 465 }, note: 'Create an app password in Yahoo Account Security.' },
-    { key: 'other', label: 'Other (cPanel, own server…)', values: {}, ask: ['imapHost', 'smtpHost', 'username'], note: 'Your email host can tell you the IMAP and SMTP servers. Ports are usually 993 and 465.' },
-  ],
+  presets: IMAP_PRESETS,
   steps: [
-    { text: 'Choose where this mailbox is hosted. The server settings fill in automatically.' },
-    { text: 'Enter the support address and its password (Gmail/Yahoo: an app password).', url: 'https://myaccount.google.com/apppasswords' },
+    { text: 'Enter the support address. The server settings are found automatically; you can also choose your provider.' },
+    { text: 'Enter its password (cPanel: your webmail password; Gmail and Yahoo: an app password).', url: 'https://myaccount.google.com/apppasswords' },
     { text: 'Press "Save & test". Only emails that arrive from now on are read; old emails are never answered.' },
     { text: 'Then turn on "Reply to emails" on the AI Auto-Reply page.' },
   ],
@@ -80,16 +75,18 @@ export const registerMailboxProvider = () => registerProvider({
     const mc = cfg as MailboxConfig;
     try { await assertPublicHost(mc.imapHost, mailAllowPrivateHosts); await assertPublicHost(mc.smtpHost, mailAllowPrivateHosts); } catch (e) { return { ok: false, message: (e as Error).message }; }
     const client = imapClient(c as Creds, mc);
+    let reading = true;
     try {
       await client.connect();
       const status = await client.status('INBOX', { messages: true });
       await client.logout();
+      reading = false;
       await smtpTransport(c as Creds, cfg as MailboxConfig).verify();
       return { ok: true, message: `Mailbox connected: reading INBOX (${status ? status.messages ?? 0 : 0} messages) and replies via ${cfg.smtpHost} verified` };
     } catch (e) {
       client.close();
       const err = e as { authenticationFailed?: boolean; responseText?: string; message: string };
-      return { ok: false, message: err.authenticationFailed ? `Login failed: ${err.responseText ?? 'check the username and (app) password'}` : `Mailbox: ${err.responseText ?? err.message}` };
+      return { ok: false, message: err.authenticationFailed ? `Login failed: ${err.responseText ?? 'check the username and (app) password'}` : `Mailbox: ${err.responseText ?? explainMailError(e, reading ? mc.imapHost : mc.smtpHost, reading ? mc.imapPort : mc.smtpPort)}` };
     }
   },
 });

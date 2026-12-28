@@ -14,7 +14,7 @@ export const FOLLOW_UP_LABELS: Record<string, string> = {
   all: 'everyone it went to', delivered: 'people it reached', read: 'people who read it', not_read: 'people who have not read it', failed: 'people it could not reach',
 };
 
-export const EMAIL_PROVIDERS = ['smtp', 'resend', 'ses', 'gmail'];
+export const EMAIL_PROVIDERS = ['smtp', 'resend', 'ses', 'gmail', 'microsoft'];
 
 export const SPEEDS = [
   { key: 60, label: 'Normal', hint: '60 per minute' },

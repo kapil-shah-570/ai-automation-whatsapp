@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, type InputHTMLAttributes } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { Field, Input, Select, Switch } from '@/components/ui';
 import type { IntegrationField } from '@/types/api';
@@ -32,14 +32,19 @@ export function ConnectionField({ field, value, onChange, storedSecret }: {
   const type = field.secret ? (reveal ? 'text' : 'password') : field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type === 'url' ? 'url' : field.type === 'date' ? 'date' : 'text';
   return (
     <Field label={field.label} hint={hint} required={required}>
-      <div className="relative">
-        <Input type={type} autoComplete="off" spellCheck={false} placeholder={field.placeholder} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} className={field.secret ? 'pr-10' : undefined} />
-        {field.secret && (
-          <button type="button" onClick={() => setReveal((r) => !r)} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted hover:text-default" aria-label={reveal ? 'Hide' : 'Show'}>
-            {reveal ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
-        )}
-      </div>
+      <BoxInput type={type} secret={field.secret} reveal={reveal} onReveal={() => setReveal((r) => !r)} placeholder={field.placeholder} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />
     </Field>
   );
 }
+
+/** Takes the id and hint that Field passes down, so the label belongs to the box itself. Secrets get a show/hide button. */
+const BoxInput = ({ secret, reveal, onReveal, ...input }: InputHTMLAttributes<HTMLInputElement> & { secret?: boolean; reveal: boolean; onReveal: () => void }) => (
+  <div className="relative">
+    <Input {...input} autoComplete="off" spellCheck={false} className={secret ? 'pr-10' : undefined} />
+    {secret && (
+      <button type="button" onClick={onReveal} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted hover:text-default" aria-label={reveal ? 'Hide' : 'Show'}>
+        {reveal ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    )}
+  </div>
+);

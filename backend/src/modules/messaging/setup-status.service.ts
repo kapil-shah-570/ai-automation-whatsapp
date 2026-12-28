@@ -1,4 +1,5 @@
 import { IntegrationModel } from '../integrations/integration.model';
+import { EMAIL_PROVIDERS } from '../email/providers/email.providers';
 import { getProviderDef } from '../integrations/provider-registry';
 import { CustomerModel } from '../customers/customer.model';
 import { MessageModel } from '../conversations/message.model';
@@ -8,7 +9,6 @@ import { OrganizationModel } from '../organizations/organization.model';
 import { decryptJson } from '../../common/utils/crypto';
 import { env } from '../../config/env';
 
-const EMAIL_PROVIDERS = ['smtp', 'resend', 'ses', 'gmail'];
 
 export interface SetupStep { key: string; title: string; hint: string; href: string; done: boolean; optional?: boolean }
 
@@ -27,7 +27,7 @@ export const setupStatus = async (orgId: string) => {
 
   const steps: SetupStep[] = [
     { key: 'whatsapp', title: 'Connect WhatsApp Business', hint: 'Paste 4 details from Meta: phone number ID, business account ID, a permanent token and the app secret.', href: '/integrations', done: ok(['whatsapp']) },
-    { key: 'email', title: 'Connect an email sender', hint: 'Gmail with an App password for a few hundred a day, or Resend / Amazon SES with your own domain for thousands.', href: '/integrations', done: ok(EMAIL_PROVIDERS) },
+    { key: 'email', title: 'Connect an email sender', hint: 'Gmail, cPanel or any other mailbox for a few hundred a day, or Resend / Amazon SES with your own domain for thousands.', href: '/integrations', done: ok(EMAIL_PROVIDERS) },
     { key: 'ai', title: 'Connect an AI (OpenAI, Gemini, Meta AI or Ollama)', hint: 'Only an API key is needed. It writes replies and drafts messages.', href: '/integrations', done: ok(['openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible']) },
     { key: 'contacts', title: 'Add your contacts', hint: 'Upload an Excel or CSV file with names and phone numbers or emails.', href: '/imports', done: contacts > 0 },
     { key: 'templates', title: 'Get a WhatsApp template approved', hint: 'Meta must approve a message before you can send it to many people. Create one and press Sync.', href: '/whatsapp', done: templates > 0 },

@@ -13,8 +13,10 @@ export interface ProviderField {
 /** Ready-made settings (e.g. "Gmail") that fill and hide technical fields. */
 export interface ProviderPreset {
   key: string; label: string; values: Record<string, string | number | boolean>; note?: string;
-  /** Advanced fields this preset needs the person to fill (e.g. SMTP host for "Other"). */
+  /** Advanced fields this preset needs the person to fill (e.g. SMTP host for "Other"). One that also has a value starts with it. */
   ask?: string[];
+  /** Heading this option is listed under. */
+  group?: 'mailbox' | 'service';
 }
 
 export interface ProviderDefinition {

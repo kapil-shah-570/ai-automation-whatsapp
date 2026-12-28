@@ -11,10 +11,17 @@ import { FREE_MAIL_DOMAINS } from '../providers/email.providers';
  * Pacing each sender to what its provider accepts keeps the emails flowing instead.
  */
 export const sendRateFor = (provider: string, cfg: Record<string, unknown>): number => {
+  const perSecond = ratePerSecond(provider, cfg);
+  const hourly = Number(cfg.hourlyLimit);
+  return Number.isFinite(hourly) && hourly > 0 ? Math.min(perSecond, hourly / 3600) : perSecond;
+};
+
+const ratePerSecond = (provider: string, cfg: Record<string, unknown>): number => {
   const set = Number(cfg.sendRatePerSecond);
   if (Number.isFinite(set) && set > 0) return set;
   if (provider === 'resend') return 2;
   if (provider === 'ses') return 10;
+  if (provider === 'microsoft' || /office365/i.test(String(cfg.host ?? ''))) return 0.5; // Microsoft allows 30 a minute per mailbox
   const from = String(cfg.fromEmail ?? cfg.address ?? '').toLowerCase();
   // Personal mailboxes (gmail.com…) get flagged for bursts sooner than business mailboxes.
   return FREE_MAIL_DOMAINS.has(from.split('@')[1] ?? '') ? 0.5 : 1;

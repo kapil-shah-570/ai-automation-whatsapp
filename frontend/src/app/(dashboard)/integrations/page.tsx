@@ -17,7 +17,7 @@ import { IntegrationLogs } from './_components/integration-logs';
 /** Sections in the order a business sets things up. */
 const SECTIONS: { category: IntegrationCatalogItem['category']; title: string; text: string }[] = [
   { category: 'messaging', title: 'WhatsApp', text: 'Receive and answer WhatsApp messages and send campaigns.' },
-  { category: 'email', title: 'Send emails', text: 'Choose one. For thousands of emails a day, use Amazon SES or Resend.' },
+  { category: 'email', title: 'Send emails', text: 'Connect Gmail, cPanel or any other email, as many as you like. For thousands of emails a day, use Amazon SES or Resend.' },
   { category: 'inbox', title: 'Receive emails', text: 'Let the AI read and answer your support inbox.' },
   { category: 'ai', title: 'AI', text: 'Connect one or more: OpenAI, Google Gemini or Meta AI. Choose which one replies to customers on the AI Auto-Reply page.' },
   { category: 'social', title: 'Social media', text: 'Publish posts to your pages.' },
@@ -28,7 +28,7 @@ const SECTIONS: { category: IntegrationCatalogItem['category']; title: string; t
 export default function IntegrationsPage() {
   const catalog = useQuery({ queryKey: ['integrations', 'catalog'], queryFn: () => api.get<IntegrationCatalogItem[]>('/integrations/catalog') });
   const list = useQuery({ queryKey: ['integrations', 'list'], queryFn: () => api.get<Integration[]>('/integrations') });
-  const [connecting, setConnecting] = useState<{ def: IntegrationCatalogItem; existing?: Integration } | null>(null);
+  const [connecting, setConnecting] = useState<{ def: IntegrationCatalogItem; existing?: Integration; preset?: string } | null>(null);
   const [disconnecting, setDisconnecting] = useState<Integration | null>(null);
   const test = useMutationToast((i: Integration) => api.post<{ ok: boolean; message: string }>(`/integrations/${i.provider}/test?accountKey=${encodeURIComponent(i.accountKey)}`), {
     invalidate: [['integrations']], onSuccess: (r) => (r.ok ? toast.success('Working', r.message) : toast.error('Not working', r.message)),
@@ -61,7 +61,7 @@ export default function IntegrationsPage() {
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {defs.map((def) => (
                   <IntegrationCard key={def.provider} def={def} accounts={accountsOf(def.provider)} testingId={test.isPending ? test.variables?.id : undefined}
-                    onConnect={() => setConnecting({ def })} onEdit={(i) => setConnecting({ def, existing: i })} onTest={(i) => test.mutate(i)} onDisconnect={setDisconnecting} />
+                    onConnect={(preset) => setConnecting({ def, preset })} onEdit={(i) => setConnecting({ def, existing: i })} onTest={(i) => test.mutate(i)} onDisconnect={setDisconnecting} />
                 ))}
               </div>
             </section>
@@ -74,7 +74,7 @@ export default function IntegrationsPage() {
         <IntegrationLogs />
       </details>
 
-      {connecting && <ConnectModal def={connecting.def} existing={connecting.existing} onClose={() => setConnecting(null)} />}
+      {connecting && <ConnectModal def={connecting.def} existing={connecting.existing} preset={connecting.preset} onClose={() => setConnecting(null)} />}
       <ConfirmDialog open={!!disconnecting} onClose={() => setDisconnecting(null)} onConfirm={() => disconnecting && disconnect.mutate(disconnecting)} danger
         title="Disconnect?" message="The saved login is deleted. Messages, campaigns and AI replies that use it stop until you connect again." loading={disconnect.isPending} />
     </RequirePermission>

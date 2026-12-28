@@ -100,6 +100,7 @@ export const apiCatalog: [string, string, string, string, boolean][] = [
   ['post', '/notifications/:id/read', 'Notifications', 'Mark read', true],
   ['get', '/integrations', 'Integrations', 'List integrations (secrets masked)', true],
   ['get', '/integrations/catalog', 'Integrations', 'Provider catalog: fields and requirements', true],
+  ['post', '/integrations/email/detect', 'Integrations', 'Find mail server settings from an email address', true],
   ['put', '/integrations/:provider', 'Integrations', 'Connect/update provider (live-tested, encrypted)', true],
   ['post', '/integrations/:provider/test', 'Integrations', 'Re-test connection', true],
   ['delete', '/integrations/:provider', 'Integrations', 'Disconnect provider', true],
