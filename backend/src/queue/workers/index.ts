@@ -14,6 +14,19 @@ const withTimeout = <T>(p: Promise<T>, ms: number, label: string) =>
     p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
   });
 
+/**
+ * A job that ran out of time is retried, but its first run cannot be stopped and may still finish. The retry joins that
+ * run instead of starting a second one: with a slow mail server the same email could otherwise go out twice.
+ */
+const running = new Map<string, Promise<unknown>>();
+export const runOnce = (key: string, start: () => Promise<unknown>) => {
+  const active = running.get(key);
+  if (active) return active;
+  const p = start().finally(() => running.delete(key));
+  running.set(key, p);
+  return p;
+};
+
 /** Start one BullMQ worker per queue that has registered processors. */
 export const startWorkers = (only?: QueueName[]) => {
   for (const name of registeredQueues()) {
@@ -24,7 +37,7 @@ export const startWorkers = (only?: QueueName[]) => {
       async (job: Job, token?: string) => {
         const fn = getProcessor(name, job.name);
         if (!fn) throw new Error(`No processor registered for ${name}/${job.name}`);
-        return withTimeout(fn(job, token), policy.timeoutMs, `${name}/${job.name}`);
+        return withTimeout(runOnce(`${name}/${job.id}`, async () => fn(job, token)), policy.timeoutMs, `${name}/${job.name}`);
       },
       { connection: createBullConnection(), concurrency: policy.concurrency, limiter: policy.limiter },
     );

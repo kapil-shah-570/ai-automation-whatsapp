@@ -17,7 +17,7 @@ import { waClient, WhatsAppApiError, type WaConfig, type WaCredentials } from '.
 import { createTemplate, deleteTemplate, getTemplate, submitInstantTemplate, queueWhatsAppMessage, syncTemplates, updateTemplate, USABLE_STATUSES } from './whatsapp.service';
 import { assertOwnsOrAdmin, ownsOrAdmin } from '../../common/utils/ownership';
 import { audit } from '../audit-logs/audit-logs.service';
-import { maskSecret, randomToken, decryptJson } from '../../common/utils/crypto';
+import { maskSecret, randomToken, tryDecryptJson } from '../../common/utils/crypto';
 import { WebhookStateModel } from '../webhooks/webhook-state.model';
 import { connectWebhook, isPublicUrl, whatsappCallbackUrl } from './webhook-setup';
 
@@ -44,7 +44,7 @@ whatsappRouter.get('/webhook', authorize('whatsapp:manage'), h(async (req, res) 
     IntegrationLogModel.find({ organizationId: orgId, provider: 'whatsapp', success: false, action: /^webhook/ }).sort({ createdAt: -1 }).limit(20).select('action message createdAt').lean(),
   ]);
   const token = integ?.config?.verifyToken as string | undefined;
-  const appSecretSaved = !!env.WHATSAPP_APP_SECRET || (!!integ?.credentials && !!decryptJson<{ appSecret?: string }>(integ.credentials).appSecret);
+  const appSecretSaved = !!env.WHATSAPP_APP_SECRET || !!tryDecryptJson<{ appSecret?: string }>(integ?.credentials)?.appSecret;
   const callbackUrl = whatsappCallbackUrl();
   ok(res, {
     connected: !!integ && integ.status !== 'disconnected',

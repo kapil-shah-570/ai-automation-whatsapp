@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { env } from '../../config/env';
 import { asyncHandler as h } from '../../common/utils/async-handler';
 import { logger } from '../../common/logger';
-import { decryptJson, sha256, timingSafeEqualStr } from '../../common/utils/crypto';
+import { sha256, timingSafeEqualStr, tryDecryptJson } from '../../common/utils/crypto';
 import { IntegrationModel } from '../integrations/integration.model';
 import { findIntegrationByLookup, logIntegration } from '../integrations/integrations.service';
 import { enqueue, QUEUES } from '../../queue/queues';
@@ -87,7 +87,7 @@ const payloadIntegrations = async (body: any) => { // eslint-disable-line @types
     for (const change of (changes.length ? changes : [undefined])) {
       const integ = await integrationForEntry(entry, change);
       if (!integ || found.has(String(integ._id))) continue;
-      const own = integ.credentials ? decryptJson<{ appSecret?: string }>(integ.credentials).appSecret : undefined;
+      const own = tryDecryptJson<{ appSecret?: string }>(integ.credentials)?.appSecret;
       found.set(String(integ._id), { organizationId: integ.organizationId, secrets: [...platform, ...(own ? [own] : [])] });
     }
   }

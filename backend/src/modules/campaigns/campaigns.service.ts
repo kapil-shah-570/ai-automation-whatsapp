@@ -3,7 +3,7 @@ import { ActivityModel } from '../customers/activity.model';
 import { Types } from 'mongoose';
 import { CampaignModel, type CampaignStatus } from './campaign.model';
 import { CustomerModel } from '../customers/customer.model';
-import { buildCustomerFilter } from '../customers/customer-filter';
+import { buildCustomerFilter, fileCondition } from '../customers/customer-filter';
 import { resolveSegmentRules } from '../customers/customers.service';
 import type { RuleSet } from '../customer-segments/segment-rules';
 import { MessageModel } from '../conversations/message.model';
@@ -26,10 +26,20 @@ import { contactsUsed, dailyContactLimit } from '../whatsapp/wa-limits';
 
 const EDITABLE: CampaignStatus[] = ['draft', 'changes_requested', 'rejected'];
 
-export const audienceFilter = async (orgId: string, audience: { type: string; segmentId?: unknown; rules?: unknown; customerIds?: unknown[] }) => {
+/** People a bulk message was already made for on this channel (sent, or waiting to go out). Failed and blocked ones do not count. */
+const alreadySentIds = (orgId: string, channel: string) =>
+  MessageModel.distinct('customerId', { organizationId: new Types.ObjectId(orgId), channel, direction: 'outbound', source: 'campaign', status: { $in: ['queued', 'pending_approval', 'sent', 'delivered', 'read'] } } as never);
+
+export const audienceFilter = async (orgId: string, audience: { type: string; segmentId?: unknown; rules?: unknown; customerIds?: unknown[]; importIds?: unknown[]; sentBefore?: string | null }, channel: 'whatsapp' | 'email') => {
   if (audience.type === 'customers') {
     const ids = (audience.customerIds ?? []).map((i) => new Types.ObjectId(String(i)));
     return { ...buildCustomerFilter(orgId, {}), _id: { $in: ids } };
+  }
+  // Everyone in the chosen Excel files; someone in two of them is one person, so they get one message.
+  if (audience.type === 'file') {
+    const and: Record<string, unknown>[] = [buildCustomerFilter(orgId, {}), fileCondition((audience.importIds ?? []).map(String))];
+    if (audience.sentBefore) and.push({ _id: { [audience.sentBefore === 'yes' ? '$in' : '$nin']: await alreadySentIds(orgId, channel) } });
+    return { $and: and };
   }
   // "All contacts": everyone in the org; reachability and consent are still enforced per message.
   if (audience.type === 'all') return buildCustomerFilter(orgId, {});
@@ -44,7 +54,7 @@ const reachableFilter = (channel: 'whatsapp' | 'email') => ({
 });
 
 export const estimateAudience = async (orgId: string, channel: 'whatsapp' | 'email', audience: Parameters<typeof audienceFilter>[1]) => {
-  const base = await audienceFilter(orgId, audience);
+  const base = await audienceFilter(orgId, audience, channel);
   const addr = reachableFilter(channel);
   // WhatsApp only: who messaged in the last 24 hours (instant templates reach only them).
   const inWindow = { lastInboundAt: { $gte: new Date(Date.now() - 24 * 3600_000) } };
@@ -68,7 +78,7 @@ export const estimateAudience = async (orgId: string, channel: 'whatsapp' | 'ema
  * (collected in the shop, on a form, by phone...). Never touches people who unsubscribed or have no address.
  */
 export const markAudienceOptedIn = async (orgId: string, actorId: string, channel: 'whatsapp' | 'email', audience: Parameters<typeof audienceFilter>[1], note?: string) => {
-  const filter = { ...(await audienceFilter(orgId, audience)), ...reachableFilter(channel), [`consent.${channel}.status`]: { $nin: ['opted_in', 'opted_out'] } };
+  const filter = { ...(await audienceFilter(orgId, audience, channel)), ...reachableFilter(channel), [`consent.${channel}.status`]: { $nin: ['opted_in', 'opted_out'] } };
   const ids = (await CustomerModel.find(filter).select('_id').limit(50_000).lean()).map((c) => c._id);
   if (!ids.length) return { updated: 0 };
   const now = new Date();
@@ -264,6 +274,8 @@ export const setCampaignState = async (orgId: string, id: string, action: 'pause
   }
   if (action === 'resume') {
     c.status = 'scheduled';
+    // Someone read the warning and chose to go on. Counting the old failures again would pause it within a minute, every time.
+    if (c.autoPaused?.reason) c.set('healthFrom', await healthCounts(c._id));
     c.set({ autoPaused: undefined, lastError: undefined });
     await c.save();
     // Paused before its planned time: it still goes out at that time, not the moment it is resumed.
@@ -323,7 +335,7 @@ export const dispatchCampaign = async (data: { organizationId: string; campaignI
   await publishRealtime(data.organizationId, 'campaign.status', { id: data.campaignId, status: 'running' });
   }
 
-  const filter = { ...(await audienceFilter(data.organizationId, c.audience as never)), ...reachableFilter(c.channel as 'whatsapp' | 'email') };
+  const filter = { ...(await audienceFilter(data.organizationId, c.audience as never, c.channel as 'whatsapp' | 'email')), ...reachableFilter(c.channel as 'whatsapp' | 'email') };
   const spacing = Math.ceil(60_000 / (c.throttlePerMinute ?? 60));
   let index = data.cursor?.index ?? 0;
   let lastId: Types.ObjectId | undefined = data.cursor ? new Types.ObjectId(data.cursor.lastId) : undefined;
@@ -338,7 +350,8 @@ export const dispatchCampaign = async (data: { organizationId: string; campaignI
       await enqueue(QUEUES.campaigns, 'dispatch', { organizationId: data.organizationId, campaignId: data.campaignId, cursor }, { idempotencyKey: `camp-dispatch-${c._id}-${startedAt}-c${index}` });
       return { processed: index, continued: true };
     }
-    const batch = await CustomerModel.find(lastId ? { ...filter, _id: { $gt: lastId } } : filter).sort({ _id: 1 }).limit(Math.min(BATCH, chunkEnd - index)).select('_id').lean();
+    // $and, not a spread: the filter can already limit _id (picked people), and overwriting that would send to everyone else.
+    const batch = await CustomerModel.find(lastId ? { $and: [filter, { _id: { $gt: lastId } }] } : filter).sort({ _id: 1 }).limit(Math.min(BATCH, chunkEnd - index)).select('_id').lean();
     if (!batch.length) break;
     for (const cust of batch) {
       const customerId = String(cust._id);
@@ -396,20 +409,27 @@ export const releaseHeldMessages = async (data: { organizationId: string; campai
 /** Reputation limits. Gmail/Yahoo want spam complaints under 0.3%; more than ~5% hard bounces marks a sender as a list-buyer. */
 export const HEALTH_LIMITS = { minSample: 100, bounceRate: 0.05, complaintRate: 0.003, minComplaints: 2, whatsappFailRate: 0.3 };
 
-/** Delivery health of a campaign so far, and a reason to stop when it is hurting the sender's reputation. */
-export const campaignHealth = async (c: { _id: unknown; organizationId: unknown; channel: string }) => {
-  const id = new Types.ObjectId(String(c._id));
+const healthCounts = async (campaignId: unknown) => {
+  const id = new Types.ObjectId(String(campaignId));
   const [attempted, bounced, complained, failed] = await Promise.all([
     MessageModel.countDocuments({ campaignId: id, status: { $in: ['sent', 'delivered', 'read', 'failed'] } }),
-    MessageModel.countDocuments({ campaignId: id, 'error.code': 'BOUNCED' }),
+    MessageModel.countDocuments({ campaignId: id, 'error.code': { $in: ['BOUNCED', 'RETURNED'] } }),
     MessageModel.countDocuments({ campaignId: id, 'interactive.complained': true }),
     MessageModel.countDocuments({ campaignId: id, status: 'failed' }),
   ]);
+  return { attempted, bounced, complained, failed };
+};
+
+/** Delivery health of a campaign so far (or since it was resumed after an automatic pause), and a reason to stop when it is hurting the sender's reputation. */
+export const campaignHealth = async (c: { _id: unknown; organizationId: unknown; channel: string; healthFrom?: Partial<Record<'attempted' | 'bounced' | 'complained' | 'failed', number | null>> | null }) => {
+  const all = await healthCounts(c._id);
+  const since = (k: keyof typeof all) => Math.max(0, all[k] - (c.healthFrom?.[k] ?? 0));
+  const [attempted, bounced, complained, failed] = [since('attempted'), since('bounced'), since('complained'), since('failed')];
   const rates = { attempted, bounced, complained, failed, bounceRate: attempted ? bounced / attempted : 0, complaintRate: attempted ? complained / attempted : 0, failRate: attempted ? failed / attempted : 0 };
   let stop: string | undefined;
   if (c.channel === 'email' && attempted >= HEALTH_LIMITS.minSample) {
     if (rates.complaintRate > HEALTH_LIMITS.complaintRate && complained >= HEALTH_LIMITS.minComplaints) stop = `${complained} people marked this email as spam (${(rates.complaintRate * 100).toFixed(2)}%, the limit is 0.3%). Sending more would push your emails into spam folders.`;
-    else if (rates.bounceRate > HEALTH_LIMITS.bounceRate) stop = `${bounced} addresses bounced (${(rates.bounceRate * 100).toFixed(1)}%, the safe limit is 5%). Clean the contact list before continuing.`;
+    else if (rates.bounceRate > HEALTH_LIMITS.bounceRate) stop = `${bounced} emails came back undelivered (${(rates.bounceRate * 100).toFixed(1)}%, the safe limit is 5%). Clean the contact list before continuing.`;
   }
   if (c.channel === 'whatsapp') {
     const quality = await cacheGetOrSet(`wa-quality:${String(c.organizationId)}`, 600, async () => {
@@ -453,7 +473,7 @@ export const refreshCampaignStats = async (campaignId: string) => {
 
 /** Periodic: refresh stats of running campaigns and complete those with nothing left to send. */
 export const finalizeRunningCampaigns = async () => {
-  const running = await CampaignModel.find({ status: 'running' }).select('_id organizationId name launchedAt channel').lean();
+  const running = await CampaignModel.find({ status: 'running' }).select('_id organizationId name launchedAt channel healthFrom').lean();
   for (const c of running) {
     const stats = await refreshCampaignStats(String(c._id));
     if (stats.queued > 0) {

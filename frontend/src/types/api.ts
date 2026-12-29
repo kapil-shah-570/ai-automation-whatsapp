@@ -51,6 +51,9 @@ export interface CustomerImport {
   errors?: { row: number; field: string; message: string; value?: string }[]; failureReason?: string;
   createdBy?: { fullName: string }; createdAt: string; completedAt?: string;
 }
+/** GET /customers/files */
+export interface ContactFile { _id: string; fileName: string; fileKind: 'csv' | 'xlsx'; status: CustomerImport['status']; createdAt: string; contacts: number }
+export interface ContactFiles { total: number; withoutFile: number; files: ContactFile[] }
 export interface Notification { _id: string; category: string; severity: 'info' | 'success' | 'warning' | 'error'; title: string; body?: string; link?: string; readAt?: string; createdAt: string }
 
 export interface IntegrationField {
@@ -89,7 +92,7 @@ export interface EmailAccount { id: string; provider: string; accountKey: string
 export interface EmailTemplate { _id: string; name: string; subject: string; html: string; text?: string; source?: string; design?: 'letter' | 'branded'; banner?: { title?: string; subtitle?: string; imageUrl?: string }; preheader?: string; category: 'marketing' | 'transactional' | 'follow_up'; updatedAt: string; createdBy?: { _id: string; fullName: string } | null; canEdit?: boolean }
 export interface Suppression { _id: string; channel: 'email' | 'whatsapp'; value: string; reason: string; note?: string; createdAt: string }
 export type CampaignStatus = 'draft' | 'pending_approval' | 'changes_requested' | 'rejected' | 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
-export type CampaignAudience = { type: 'all' } | { type: 'segment'; segmentId: string } | { type: 'rules'; rules: RuleSet } | { type: 'customers'; customerIds: string[] };
+export type CampaignAudience = { type: 'all' } | { type: 'segment'; segmentId: string } | { type: 'rules'; rules: RuleSet } | { type: 'customers'; customerIds: string[] } | { type: 'file'; importIds: string[]; sentBefore?: 'yes' | 'no' };
 export interface CampaignStats { targeted: number; queued: number; blocked: number; cancelled?: number; sent: number; delivered: number; read: number; failed: number; updatedAt?: string }
 export interface Campaign {
   _id: string; organizationId: string; name: string; description?: string; channel: 'whatsapp' | 'email'; status: CampaignStatus; audience: CampaignAudience;
@@ -192,4 +195,8 @@ export interface HistoryMessage {
   createdAt: string; sentAt?: string; conversationId?: string;
   customerId?: { _id: string; fullName: string; phone?: string; email?: string } | null;
   campaignId?: { _id: string; name: string } | null;
+  /** Waiting because of a sending limit: when it goes out. */
+  waitsUntil?: string;
 }
+/** GET /messaging/history/counts */
+export interface HistoryCounts { all: number; done: number; pending: number; problem: number }

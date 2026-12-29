@@ -50,6 +50,7 @@ export const merge = async (req: Request, res: Response) => {
   ok(res, r);
 };
 export const facets = async (req: Request, res: Response) => ok(res, await svc.facets(org(req)));
+export const files = async (req: Request, res: Response) => ok(res, await svc.contactFiles(org(req)));
 export const dataExport = async (req: Request, res: Response) => {
   await audit(req, 'customer.data_exported', 'customer', id(req));
   res.setHeader('Content-Disposition', `attachment; filename="customer-${id(req)}.json"`);

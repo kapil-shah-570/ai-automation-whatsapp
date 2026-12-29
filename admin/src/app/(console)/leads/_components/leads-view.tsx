@@ -8,9 +8,9 @@ import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api, downloadFile } from '@/lib/api-client';
 import { formatDateTime, formatNumber } from '@/lib/utils';
 import { useAdminOverview } from '@/features/admin/lib/hooks';
+import { LEAD_SOURCES } from '@/features/admin/lib/labels';
 import type { AdminLeadSearch } from '@/features/admin/lib/types';
 
-const SOURCE: Record<string, string> = { osm: 'Free map', google_places: 'Google Places', serpapi: 'SerpAPI' };
 const fileBase = (s: AdminLeadSearch) => `leads-${s.keyword}-${s.location}`.replace(/[^\w.-]+/g, '-');
 
 /** Every lead search in the company, with downloads and delete. */
@@ -28,7 +28,7 @@ export function LeadsView() {
     { key: 'what', header: 'Search', cell: (s) => <div><p className="font-medium">{s.keyword}</p><p className="text-xs text-muted">{s.location}</p></div> },
     { key: 'by', header: 'Searched by', cell: (s) => s.createdBy?.fullName ?? 'Deleted user' },
     { key: 'when', header: 'When', cell: (s) => <span className="whitespace-nowrap text-muted">{formatDateTime(s.createdAt)}</span> },
-    { key: 'source', header: 'Source', cell: (s) => <Badge>{SOURCE[s.source] ?? s.source}</Badge> },
+    { key: 'source', header: 'Source', cell: (s) => <Badge>{LEAD_SOURCES[s.source] ?? s.source}</Badge> },
     { key: 'found', header: 'Found', cell: (s) => <span className="tabular-nums">{formatNumber(s.progress.found)}</span> },
     { key: 'status', header: 'Status', cell: (s) => <Badge tone={s.status === 'failed' ? 'red' : s.status === 'done' ? 'green' : 'blue'}>{s.status}</Badge> },
     {

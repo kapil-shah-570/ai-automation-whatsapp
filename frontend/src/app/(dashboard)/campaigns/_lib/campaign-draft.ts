@@ -23,5 +23,5 @@ export const draftToBody = (d: CampaignDraft) => ({
 
 /** Can the draft be saved: name, audience and content are filled in. */
 export const draftValid = (d: CampaignDraft) =>
-  !!d.name.trim() && (d.audience.type === 'segment' ? !!d.audience.segmentId : d.audience.type === 'rules' ? d.audience.rules.conditions.length > 0 : d.audience.type === 'all' || d.audience.customerIds.length > 0) &&
+  !!d.name.trim() && (d.audience.type === 'segment' ? !!d.audience.segmentId : d.audience.type === 'rules' ? d.audience.rules.conditions.length > 0 : d.audience.type === 'all' || d.audience.type === 'file' || d.audience.customerIds.length > 0) &&
   (d.channel === 'email' ? !!(d.email.templateId || (d.email.subject && d.email.html)) : !!d.whatsapp);

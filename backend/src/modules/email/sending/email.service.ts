@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { env } from '../../../config/env';
 import { MessageModel } from '../../conversations/message.model';
+import { afterSend, saveSent } from '../../conversations/after-send';
 import { getOrCreateConversation, touchConversation } from '../../conversations/conversations.service';
 import { checkEmailEligibility, type Purpose } from '../../conversations/eligibility';
 import { CustomerModel } from '../../customers/customer.model';
@@ -19,7 +20,7 @@ import { customerTemplateVars, escapeHtml, renderTemplate } from '../../../commo
 import { publishRealtime } from '../../../events/realtime';
 import { redis } from '../../../database/redis';
 import { dailyCapFor } from './deliverability';
-import { heldByCampaign } from '../../campaigns/campaign-hold';
+import { campaignStop, cancelQueued } from '../../campaigns/campaign-hold';
 import { logger } from '../../../common/logger';
 import { bus } from '../../../events/bus';
 import { pushBackSender, reserveSendSlot, sendRateFor } from './send-rate';
@@ -166,7 +167,9 @@ const delayJob = (job: Job<SendJobData>, token: string | undefined, at: number, 
 export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
   const msg = await MessageModel.findOne({ _id: job.data.messageId, organizationId: job.data.organizationId });
   if (!msg || msg.status !== 'queued') return { skipped: msg?.status ?? 'missing' };
-  if (await heldByCampaign(msg.campaignId)) return { held: 'campaign_paused' };
+  const stop = await campaignStop(msg.campaignId);
+  if (stop === 'paused') return { held: 'campaign_paused' };
+  if (stop === 'cancelled') { await cancelQueued(msg._id); return { cancelled: true }; }
   const orgId = job.data.organizationId;
   const customer = await CustomerModel.findById(msg.customerId).select('email consent').lean();
   if (!customer?.email || customer.consent?.email?.status === 'opted_out' || (await isSuppressed(orgId, 'email', customer.email))) {
@@ -212,22 +215,14 @@ export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
     }
   }
   const html = isMarketing && !msg.body!.includes(unsub) ? `${msg.body}<p style="font-size:12px;color:#888;margin-top:24px">You received this because you subscribed. <a href="${escapeHtml(unsub)}">Unsubscribe</a></p>` : msg.body!;
+  let sent: { providerMessageId?: string | null };
   try {
     const send = meta.provider === 'mailbox' ? (mailboxSend as never as (typeof EMAIL_SENDERS)[string]) : EMAIL_SENDERS[meta.provider]!;
-    const res = await send(integ.credentials, cfg as Record<string, string>, {
+    sent = await send(integ.credentials, cfg as Record<string, string>, {
       from: cfg.fromName ? `"${cfg.fromName.replace(/"/g, '')}" <${fromEmail}>` : fromEmail, to: customer.email, subject: msg.subject ?? '', html,
       text: meta.text ?? htmlToText(html), replyTo: cfg.replyTo || undefined,
       headers: outgoingHeaders({ messageId: String(msg._id), unsubscribeUrl: unsub, bulk: isBulk || isMarketing, threadHeaders: meta.headers }),
     });
-    const now = new Date();
-    msg.set({ status: 'sent', providerMessageId: res.providerMessageId ? `${meta.provider}:${res.providerMessageId}` : undefined, sentAt: now });
-    msg.statusHistory.push({ status: 'sent', at: now });
-    await msg.save();
-    await CustomerModel.updateOne({ _id: msg.customerId }, { lastContactedAt: now, lastActivityAt: now });
-    await logActivity({ organizationId: orgId, customerId: String(msg.customerId), type: 'email_sent', title: `Email sent: ${msg.subject}`, refType: 'message', refId: String(msg._id), actorId: msg.sentBy ? String(msg.sentBy) : undefined });
-    await publishRealtime(orgId, 'message.status', { messageId: String(msg._id), status: 'sent' });
-    if (msg.source === 'agent') bus.emit('message.agent_sent', { organizationId: orgId, conversationId: String(msg.conversationId), messageId: String(msg._id), channel: 'email' });
-    return { providerMessageId: res.providerMessageId };
   } catch (err) {
     const e = err instanceof EmailProviderError ? err : new EmailProviderError((err as Error).message, true);
     if (e.authError) await markIntegrationError(orgId, meta.provider as never, e.message, meta.accountKey);
@@ -264,4 +259,15 @@ export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
     if (job.data.slotAt) await job.updateData({ ...job.data, slotAt: undefined }).catch(() => undefined);
     throw e;
   }
+  const now = new Date();
+  msg.set({ status: 'sent', providerMessageId: sent.providerMessageId ? `${meta.provider}:${sent.providerMessageId}` : undefined, sentAt: now });
+  msg.statusHistory.push({ status: 'sent', at: now });
+  await saveSent(msg);
+  await afterSend(String(msg._id), async () => {
+    await CustomerModel.updateOne({ _id: msg.customerId }, { lastContactedAt: now, lastActivityAt: now });
+    await logActivity({ organizationId: orgId, customerId: String(msg.customerId), type: 'email_sent', title: `Email sent: ${msg.subject}`, refType: 'message', refId: String(msg._id), actorId: msg.sentBy ? String(msg.sentBy) : undefined });
+    await publishRealtime(orgId, 'message.status', { messageId: String(msg._id), status: 'sent' });
+    if (msg.source === 'agent') bus.emit('message.agent_sent', { organizationId: orgId, conversationId: String(msg.conversationId), messageId: String(msg._id), channel: 'email' });
+  });
+  return { providerMessageId: sent.providerMessageId };
 };

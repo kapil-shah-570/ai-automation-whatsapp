@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import Link from 'next/link';
 import { Check, Minus } from 'lucide-react';
 import { SearchInput } from '@/components/shared/search-input';
 import { DataTable, type Column } from '@/components/tables/data-table';
@@ -36,7 +37,7 @@ export function SignupsView() {
   const meta = list.meta as (PageMeta & { last24h?: number; last7d?: number }) | undefined;
 
   const columns: Column<Signup>[] = [
-    { key: 'person', header: 'Person', cell: (s) => <div><p className="font-medium">{s.fullName}</p><p className="text-xs text-muted">{s.email}</p>{s.phone && <p className="text-xs text-muted">{s.phone}</p>}</div> },
+    { key: 'person', header: 'Person', cell: (s) => <div><Link href={`/users/${s.id}`} className="font-medium hover:underline">{s.fullName}</Link><p className="text-xs text-muted">{s.email}</p>{s.phone && <p className="text-xs text-muted">{s.phone}</p>}</div> },
     { key: 'org', header: 'Organization', cell: (s) => s.organization },
     { key: 'how', header: 'Signed up', cell: (s) => (
       <div className="space-y-1">

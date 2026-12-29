@@ -15,11 +15,14 @@ export const registerNotificationJobs = () => {
 /** Event subscriptions that raise notifications. Registered in the process that emits events (API and worker). */
 export const registerNotificationSubscriptions = () => {
   bus.on('job.dead_lettered', async (e) => {
-    if (!e.organizationId) return;
+    // A failed alert email must never raise another alert: that alert would fail too, and so on without end.
+    if (!e.organizationId || e.queue === QUEUES.notifications) return;
     await notify({
       organizationId: e.organizationId, category: 'failures', severity: 'error',
       title: `Background job failed: ${e.queue}/${e.jobName}`, body: e.error.slice(0, 500), link: '/settings?tab=jobs',
-      permission: 'settings:manage', dedupeKey: `dlq-${e.failedJobId}`,
+      permission: 'settings:manage', 
+      // The same kind of job can fail every few seconds: one alert a day. Settings → Background jobs lists every failure.
+      dedupeKey: `dlq-${e.queue}-${e.jobName}-${new Date().toISOString().slice(0, 10)}`,
     });
   });
   bus.on('conversation.escalated', async (e) => {

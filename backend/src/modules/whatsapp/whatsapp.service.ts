@@ -1,6 +1,7 @@
 import { composeWhatsApp } from '../messaging/compose.service';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { MessageModel } from '../conversations/message.model';
+import { afterSend, saveSent } from '../conversations/after-send';
 import { ConversationModel } from '../conversations/conversation.model';
 import { getOrCreateConversation, touchConversation } from '../conversations/conversations.service';
 import { checkWhatsAppEligibility, withinServiceWindow, type Purpose } from '../conversations/eligibility';
@@ -12,7 +13,7 @@ import { explainWaError } from './wa-errors';
 import { waClient, WhatsAppApiError, type WaConfig, type WaCredentials, type WaOutbound } from './whatsapp.client';
 import { getIntegration, logIntegration, markIntegrationError } from '../integrations/integrations.service';
 import { enqueue, QUEUES } from '../../queue/queues';
-import { heldByCampaign } from '../campaigns/campaign-hold';
+import { campaignStop, cancelQueued } from '../campaigns/campaign-hold';
 import { BadRequest, NotFound, Unprocessable } from '../../common/errors';
 import { toWaId } from '../../common/utils/phone';
 import { renderTemplate, customerTemplateVars } from '../../common/utils/template';
@@ -227,7 +228,9 @@ const toOutbound = (m: Record<string, any>): WaOutbound => { // eslint-disable-l
 export const deliverWhatsAppMessage = async (job: Job<WaJobData>, token?: string) => {
   const msg = await MessageModel.findOne({ _id: job.data.messageId, organizationId: job.data.organizationId });
   if (!msg || msg.status !== 'queued') return { skipped: msg?.status ?? 'missing' };
-  if (await heldByCampaign(msg.campaignId)) return { held: 'campaign_paused' };
+  const stop = await campaignStop(msg.campaignId);
+  if (stop === 'paused') return { held: 'campaign_paused' };
+  if (stop === 'cancelled') { await cancelQueued(msg._id); return { cancelled: true }; }
   const customer = await CustomerModel.findById(msg.customerId).select('phone consent fullName lastInboundAt').lean();
   if (!customer?.phone) {
     msg.set({ status: 'failed', error: { code: 'NO_PHONE', message: 'Customer has no phone' }, failedAt: new Date() });
@@ -275,18 +278,9 @@ export const deliverWhatsAppMessage = async (job: Job<WaJobData>, token?: string
       return later(at, { slotAt: undefined });
     }
   }
+  let sent: Awaited<ReturnType<typeof waClient.sendMessage>>;
   try {
-    const res = await waClient.sendMessage(integ.credentials, integ.config, toWaId(customer.phone), toOutbound(msg.toObject()));
-    const now = new Date();
-    msg.set({ status: 'sent', providerMessageId: res.messages?.[0]?.id, sentAt: now, error: undefined });
-    msg.statusHistory.push({ status: 'sent', at: now });
-    await msg.save();
-    await CustomerModel.updateOne({ _id: msg.customerId }, { lastContactedAt: now, lastActivityAt: now });
-    await logActivity({ organizationId: job.data.organizationId, customerId: String(msg.customerId), type: 'whatsapp_sent', title: msg.type === 'template' ? `WhatsApp template sent: ${msg.template?.name}` : 'WhatsApp message sent', body: msg.body?.slice(0, 500), actorId: msg.sentBy ? String(msg.sentBy) : undefined, refType: 'message', refId: String(msg._id) });
-    await publishRealtime(job.data.organizationId, 'message.status', { messageId: String(msg._id), conversationId: String(msg.conversationId), status: 'sent' });
-    bus.emit('custom.event', { organizationId: job.data.organizationId, name: 'message.status', payload: { messageId: String(msg._id), status: 'sent', campaignId: msg.campaignId ? String(msg.campaignId) : undefined } });
-    if (msg.source === 'agent') bus.emit('message.agent_sent', { organizationId: orgId, conversationId: String(msg.conversationId), messageId: String(msg._id), channel: 'whatsapp' });
-    return { providerMessageId: res.messages?.[0]?.id };
+    sent = await waClient.sendMessage(integ.credentials, integ.config, toWaId(customer.phone), toOutbound(msg.toObject()));
   } catch (err) {
     const e = err as WhatsAppApiError;
     if (startsConversation) await releaseContact(orgId, String(msg.customerId));
@@ -314,6 +308,18 @@ export const deliverWhatsAppMessage = async (job: Job<WaJobData>, token?: string
     if (job.data.slotAt) await job.updateData({ ...job.data, slotAt: undefined }).catch(() => undefined);
     throw err;
   }
+  const now = new Date();
+  msg.set({ status: 'sent', providerMessageId: sent.messages?.[0]?.id, sentAt: now, error: undefined });
+  msg.statusHistory.push({ status: 'sent', at: now });
+  await saveSent(msg);
+  await afterSend(String(msg._id), async () => {
+    await CustomerModel.updateOne({ _id: msg.customerId }, { lastContactedAt: now, lastActivityAt: now });
+    await logActivity({ organizationId: job.data.organizationId, customerId: String(msg.customerId), type: 'whatsapp_sent', title: msg.type === 'template' ? `WhatsApp template sent: ${msg.template?.name}` : 'WhatsApp message sent', body: msg.body?.slice(0, 500), actorId: msg.sentBy ? String(msg.sentBy) : undefined, refType: 'message', refId: String(msg._id) });
+    await publishRealtime(job.data.organizationId, 'message.status', { messageId: String(msg._id), conversationId: String(msg.conversationId), status: 'sent' });
+    bus.emit('custom.event', { organizationId: job.data.organizationId, name: 'message.status', payload: { messageId: String(msg._id), status: 'sent', campaignId: msg.campaignId ? String(msg.campaignId) : undefined } });
+    if (msg.source === 'agent') bus.emit('message.agent_sent', { organizationId: orgId, conversationId: String(msg.conversationId), messageId: String(msg._id), channel: 'whatsapp' });
+  });
+  return { providerMessageId: sent.messages?.[0]?.id };
 };
 
 export const syncTemplates = async (orgId: string) => {

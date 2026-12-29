@@ -17,7 +17,7 @@ export default function OverviewPage() {
     <>
       <PageHeader
         title="Overview & team"
-        description="What everyone is working on and what they have done. Click a person to see their timeline and controls."
+        description="What everyone is working on and what they have done. Click a name to open everything that person did, their login and controls."
         actions={<Select aria-label="Period" className="w-40" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
           <option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
         </Select>}

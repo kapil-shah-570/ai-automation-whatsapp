@@ -90,6 +90,7 @@ export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 export interface ActivityItem { at: Date; kind: ActivityKind; title: string; detail?: string; link?: string; /** Tried, but refused or failed. */ failed?: boolean }
 
 const AUTH_TITLES: Record<string, string> = {
+  'user.password_set_by_admin': 'Set a new password for someone', 'user.account_changed_by_admin': 'Changed someone\'s account', 'user.reset_link_sent_by_admin': 'Sent someone a password reset link',
   'auth.register': 'Signed up', 'auth.invitation_accepted': 'Joined through an invitation', 'auth.login': 'Signed in', 'auth.login_failed': 'Failed sign-in attempt',
   'auth.logout': 'Signed out', 'auth.logout_all': 'Signed out of all devices', 'auth.google_linked': 'Linked a Google account',
   'auth.password_changed': 'Changed password', 'auth.password_reset': 'Reset password', 'auth.password_reset_requested': 'Password reset requested',

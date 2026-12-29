@@ -8,7 +8,7 @@ import { paginationSchema } from '../../common/utils/pagination';
 import { audit } from '../audit-logs/audit-logs.service';
 import { setupStatus } from './setup-status.service';
 import { sendTest, testStatus } from './test-send.service';
-import { messageHistory } from './history.service';
+import { historyCounts, messageHistory } from './history.service';
 import { composeEmail, composeInfo, composeWhatsApp } from './compose.service';
 import { htmlToSource } from '../../common/utils/rich-text';
 import { emailSourceFields } from './compose.schema';
@@ -60,12 +60,15 @@ messagingRouter.post('/html-to-text', authorize('campaigns:write'), validate({ b
 
 messagingRouter.get('/test/:id', authorize('campaigns:write'), validate({ params: z.object({ id: oid }) }), h(async (req, res) => ok(res, await testStatus(req.auth!.orgId, req.params.id as string))));
 
-messagingRouter.get('/history', authorize('conversations:read'), validate({ query: paginationSchema.extend({
+const historyFilters = z.object({
   channel: z.enum(['whatsapp', 'email']).optional(),
-  status: z.string().max(20).optional(),
   direction: z.enum(['inbound', 'outbound']).optional(),
   campaignId: oid.optional(),
-}) }), h(async (req, res) => {
+  importId: oid.or(z.literal('none')).optional(),
+});
+messagingRouter.get('/history/counts', authorize('conversations:read'), validate({ query: historyFilters.extend({ search: z.string().trim().max(200).optional() }) }), h(async (req, res) => ok(res, await historyCounts(req.auth!.orgId, req.vquery))));
+/** status: done (sent, delivered or read), pending, problem, or one exact message status. */
+messagingRouter.get('/history', authorize('conversations:read'), validate({ query: paginationSchema.extend({ ...historyFilters.shape, status: z.string().max(20).optional() }) }), h(async (req, res) => {
   const { items, meta } = await messageHistory(req.auth!.orgId, req.vquery);
   ok(res, items, meta);
 }));

@@ -35,6 +35,8 @@ import { MessageModel } from '../src/modules/conversations/message.model';
 import { ConversationModel } from '../src/modules/conversations/conversation.model';
 import { CustomerModel } from '../src/modules/customers/customer.model';
 import { AiInteractionModel } from '../src/modules/ai/ai-interaction.model';
+import { parseBounce } from '../src/modules/email/receiving/bounce';
+import { isSuppressed } from '../src/modules/suppressions/suppression.model';
 import { automatedReason, processInboundEmail, pollMailbox, stripQuotedReply, MailboxStateModel } from '../src/modules/email/receiving/email-inbound';
 
 const realFetch = globalThis.fetch;
@@ -100,6 +102,57 @@ describe('inbound email helpers', () => {
     expect(stripQuotedReply('Thanks, what time do you close?\n\nOn Tue, 8 Dec 2026 at 10:00, Support <support@test.dev> wrote:\n> We open at 9')).toBe('Thanks, what time do you close?');
     expect(stripQuotedReply('Hi\n-----Original Message-----\nFrom: x')).toBe('Hi');
     expect(stripQuotedReply('Question here\n--\nMaya\nCEO')).toBe('Question here');
+  });
+});
+
+const report = (o: { mid: string; to: string; status?: string; diag?: string; action?: string; old?: boolean }) => (o.old
+  // Older Exim (cPanel): plain text, no status part.
+  ? ['From: Mail Delivery System <Mailer-Daemon@mail.test.dev>', 'To: support@test.dev', 'Subject: Mail delivery failed: returning message to sender', `X-Failed-Recipients: ${o.to}`, 'Auto-Submitted: auto-replied', `Message-ID: <${crypto.randomUUID()}@mail.test.dev>`, 'Content-Type: text/plain', '', 'A message that you sent could not be delivered.', `  ${o.to}`, `    host mx.test.dev said: ${o.diag}`, '', '------ This is a copy of the message, including all the headers. ------', '', 'Subject: Offer', `Message-ID: ${o.mid}`, '', 'Hello']
+  : ['From: Mail Delivery System <Mailer-Daemon@mail.test.dev>', 'To: support@test.dev', 'Subject: Mail delivery failed', 'Auto-Submitted: auto-replied', `Message-ID: <${crypto.randomUUID()}@mail.test.dev>`, 'MIME-Version: 1.0', 'Content-Type: multipart/report; report-type=delivery-status; boundary="b1"', '',
+    '--b1', 'Content-Type: text/plain', '', 'Your message could not be delivered.', '', '--b1', 'Content-Type: message/delivery-status', '', 'Reporting-MTA: dns; mail.test.dev', '', `Action: ${o.action ?? 'failed'}`, `Final-Recipient: rfc822;${o.to}`, `Status: ${o.status}`, `Diagnostic-Code: smtp; ${o.diag}`, '',
+    '--b1', 'Content-Type: message/rfc822', '', 'Subject: Offer', `Message-ID: ${o.mid}`, 'Content-Type: text/plain', '', 'Hello', '--b1--', '']).join('\r\n');
+
+describe('returned emails', () => {
+  it('tells a bad address from a refused email, a full mailbox and a delay', async () => {
+    const read = async (o: Omit<Parameters<typeof report>[0], 'mid' | 'to'>) => { const r = report({ mid: '<a1@test.smtp>', to: 'x@shop.dev', ...o }); return parseBounce(r, await simpleParser(r)); };
+    expect(await read({ status: '5.1.1', diag: '550 5.1.1 The email account that you tried to reach\r\n does not exist' })).toMatchObject({ hard: true, recipient: 'x@shop.dev', messageIds: ['<a1@test.smtp>'], reason: expect.stringMatching(/does not exist.*550/) });
+    expect(await read({ status: '5.0.0', diag: '550 No Such User Here' })).toMatchObject({ hard: true });
+    expect(await read({ status: '5.7.1', diag: '550 5.7.1 likely unsolicited mail' })).toMatchObject({ hard: false, reason: expect.stringMatching(/refused/) });
+    expect(await read({ status: '5.2.2', diag: '552 5.2.2 over quota' })).toMatchObject({ hard: false, reason: expect.stringMatching(/full/) });
+    expect(await read({ status: '4.4.1', diag: '451 try later', action: 'delayed' })).toBeNull();
+    expect(await read({ old: true, diag: '550 No such recipient here' })).toMatchObject({ hard: true, recipient: 'x@shop.dev' });
+    const normal = raw({ from: 'maya@x.dev', subject: 'Undeliverable parcel', body: 'Message-ID: <a1@test.smtp> does not exist' });
+    expect(parseBounce(normal, await simpleParser(normal))).toBeNull();
+  });
+
+  it('marks our emails as failed, also ones that came back earlier, and stops writing to bad addresses', async () => {
+    const org = await registerOrg();
+    const orgId = String(org.user.organizationId);
+    await IntegrationModel.create({ organizationId: orgId, provider: 'mailbox', accountKey: 'support@test.dev', status: 'connected', credentials: encryptJson({ username: 'u', password: 'p' }), config: { address: 'support@test.dev', imapHost: 'imap.test.dev', imapPort: 993, smtpHost: 'smtp.test.dev', smtpPort: 465 } });
+    const send = async (address: string, provider: string) => {
+      const c = await CustomerModel.create({ organizationId: orgId, email: address, fullName: 'R' });
+      const conv = await ConversationModel.create({ organizationId: orgId, customerId: c._id, channel: 'email' });
+      const mid = `<${crypto.randomUUID()}@test.smtp>`;
+      const m = await MessageModel.create({ organizationId: orgId, conversationId: conv._id, customerId: c._id, channel: 'email', direction: 'outbound', type: 'email', subject: 'Offer', status: 'sent', providerMessageId: `${provider}:${mid}` });
+      return { mid, address, id: m._id };
+    };
+    const [gone, spam, later, fine] = [await send(`gone${uniq()}@shop.dev`, 'smtp'), await send(`spam${uniq()}@shop.dev`, 'smtp'), await send(`later${uniq()}@shop.dev`, 'mailbox'), await send(`fine${uniq()}@shop.dev`, 'smtp')];
+    const msg = (m: { id: unknown }) => MessageModel.findById(m.id).lean();
+    // Came back before the app read such reports: baseline first, then the look back.
+    fakeInbox = { uidValidity: 3, messages: [{ uid: 1, raw: report({ mid: gone.mid, to: gone.address, status: '5.1.1', diag: '550 5.1.1 user unknown' }) }, { uid: 2, raw: report({ mid: spam.mid, to: spam.address, status: '5.7.1', diag: '550 5.7.1 blocked as spam' }) }, { uid: 3, raw: raw({ from: `old${uniq()}@x.dev`, subject: 'Old question', body: 'old' }) }] };
+    await pollMailbox(orgId, 'support@test.dev');
+    expect(await pollMailbox(orgId, 'support@test.dev')).toMatchObject({ received: 0, returned: 2 });
+    expect(await msg(gone)).toMatchObject({ status: 'failed', error: { code: 'BOUNCED', message: expect.stringMatching(/does not exist/) } });
+    expect(await msg(spam)).toMatchObject({ status: 'failed', error: { code: 'RETURNED' } });
+    expect(await isSuppressed(orgId, 'email', gone.address)).toBe(true);
+    expect(await isSuppressed(orgId, 'email', spam.address)).toBe(false);
+    // From now on, as they arrive. Another organization's message is never touched.
+    fakeInbox.messages.push({ uid: 4, raw: report({ mid: later.mid, to: later.address, old: true, diag: '550 No such user' }) }, { uid: 5, raw: report({ mid: '<unknown@elsewhere.dev>', to: 'z@z.dev', status: '5.1.1', diag: '550 user unknown' }) });
+    expect(await pollMailbox(orgId, 'support@test.dev')).toMatchObject({ received: 0, returned: 1, ignored: 1 });
+    expect((await msg(later))!.status).toBe('failed');
+    expect((await msg(fine))!.status).toBe('sent');
+    expect(await MailboxStateModel.findOne({ organizationId: orgId }).lean()).toMatchObject({ returned: 3, lookBack: { done: true } });
+    expect(await MessageModel.countDocuments({ organizationId: orgId, direction: 'inbound' })).toBe(0);
   });
 });
 

@@ -75,7 +75,7 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-1"><CardHeader title="Details" /><CardBody className="space-y-2 text-sm">
-          <p><span className="text-muted">Audience:</span> {c.audience.type === 'segment' ? 'Saved segment' : c.audience.type === 'rules' ? `${c.audience.rules.conditions.length} rule(s)` : c.audience.type === 'all' ? 'All contacts' : `${c.audience.customerIds.length} customer(s)`}</p>
+          <p><span className="text-muted">Audience:</span> {c.audience.type === 'segment' ? 'Saved segment' : c.audience.type === 'rules' ? `${c.audience.rules.conditions.length} rule(s)` : c.audience.type === 'all' ? 'All contacts' : c.audience.type === 'file' ? `${c.audience.importIds.length} Excel/CSV file(s)${c.audience.sentBefore === 'no' ? ', only people not sent yet' : c.audience.sentBefore === 'yes' ? ', only people already sent' : ''}` : `${c.audience.customerIds.length} customer(s)`}</p>
           <p><span className="text-muted">Schedule:</span> {c.scheduledAt ? formatDateTime(c.scheduledAt) : 'Immediately on launch/approval'}</p>
           <p><span className="text-muted">Throttle:</span> {c.throttlePerMinute}/min · quiet hours {c.respectQuietHours ? 'respected' : 'ignored'}</p>
           {c.launchedAt && <p><span className="text-muted">Started:</span> {formatDateTime(c.launchedAt)}</p>}

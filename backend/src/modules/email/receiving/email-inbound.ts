@@ -1,3 +1,4 @@
+import { hasDifferentKey } from '../../integrations/key-guard';
 import { assertPublicHost } from '../../../common/utils/safe-net';
 import { mailAllowPrivateHosts } from '../../../config/env';
 import crypto from 'node:crypto';
@@ -14,7 +15,10 @@ import { enqueue, QUEUES } from '../../../queue/queues';
 import { publishRealtime } from '../../../events/realtime';
 import { bus } from '../../../events/bus';
 import { logger } from '../../../common/logger';
+import { AppError } from '../../../common/errors';
+import { notify } from '../../notifications/notifications.service';
 import { imapClient, type MailboxConfig } from '../providers/mailbox/mailbox.provider';
+import { applyBounce, parseBounce } from './bounce';
 import { htmlToText } from '../sending/email.service';
 
 /** Per-mailbox read cursor. Baseline is taken on first poll so existing mail is never processed. */
@@ -31,6 +35,10 @@ const mailboxStateSchema = new Schema(
     ignored: { type: Number, default: 0 },
     /** Why emails were not put in the Inbox, counted by reason (newsletter, auto-reply, bounce…), so nothing disappears silently. */
     skippedBy: { type: Map, of: Number, default: {} },
+    /** Emails of ours that came back undelivered. */
+    returned: { type: Number, default: 0 },
+    /** One look back for returned emails that arrived before the app could read them: last UID looked at, and finished or not. */
+    lookBack: { uid: { type: Number, default: 0 }, done: { type: Boolean, default: false } },
   },
   { timestamps: true },
 );
@@ -44,6 +52,9 @@ const MAX_PER_POLL = 100;
  */
 const MAX_FETCH_BYTES = 8 * 1024 * 1024;
 const POLL_SLOT_MS = 30_000;
+const LOOK_BACK_DAYS = 14;
+/** A delivery report is small; the returned email inside it can be cut off. */
+const MAX_REPORT_BYTES = 512 * 1024;
 
 /**
  * Returns why a message is machine-generated (and must never get an auto-reply), or null.
@@ -137,13 +148,50 @@ export const processInboundEmail = async (orgId: string, accountKey: string, own
   return { messageId: String(msg._id), customerId, isNewCustomer: isNew };
 };
 
+/** A delivery report about one of our emails? Then that message is marked as failed. Never stops the mailbox check. */
+const readReturned = async (orgId: string, source: Buffer, mail: ParsedMail) => {
+  const bounce = parseBounce(source.toString('utf8'), mail);
+  return !!bounce && (await applyBounce(orgId, bounce, mail.date)).matched;
+};
+
+/** Reads delivery reports that arrived earlier, some per check. Nothing else from old mail is read or answered. */
+const lookBackForReturned = async (orgId: string, client: ReturnType<typeof imapClient>, state: InstanceType<typeof MailboxStateModel>) => {
+  if (state.lookBack?.done) return 0;
+  const after = state.lookBack?.uid ?? 0;
+  const found = (await client.search({ uid: `${after + 1}:*`, since: new Date(Date.now() - LOOK_BACK_DAYS * 86400_000), or: [{ from: 'mailer-daemon' }, { from: 'postmaster' }] }, { uid: true })) || [];
+  const all = found.filter((u) => u > after && u <= state.lastUid).sort((a, b) => a - b);
+  const uids = all.slice(0, MAX_PER_POLL);
+  let returned = 0;
+  for (const uid of uids) {
+    const m = await client.fetchOne(String(uid), { source: { maxLength: MAX_REPORT_BYTES } }, { uid: true });
+    if (!m || !m.source) continue;
+    try { if (await readReturned(orgId, m.source, await simpleParser(m.source))) returned++; } catch (err) { logger.warn({ err, orgId, uid }, 'Could not read a returned email'); }
+  }
+  await MailboxStateModel.updateOne({ _id: state._id }, { lookBack: { uid: uids.at(-1) ?? after, done: all.length === uids.length }, $inc: { returned } });
+  return returned;
+};
+
 /** Reads new mail from one connected mailbox. Safe to run concurrently (Redis lock) and repeatedly. */
 export const pollMailbox = async (orgId: string, accountKey: string) => {
   const release = await acquireLock(`mailbox-poll:${orgId}:${accountKey}`, 5 * 60_000);
   if (!release) return { skipped: 'locked' };
-  const stats = { received: 0, ignored: 0, baseline: false };
+  const stats = { received: 0, ignored: 0, returned: 0, baseline: false };
   try {
-    const integ = await getIntegration<{ username: string; password: string }, MailboxConfig>(orgId, 'mailbox', accountKey);
+    let integ;
+    try {
+      integ = await getIntegration<{ username: string; password: string }, MailboxConfig>(orgId, 'mailbox', accountKey);
+    } catch (err) {
+      // Disconnected meanwhile, or the saved password cannot be read. Checking again in 30 seconds will not help, so this
+      // is not a failed job. The connection's status stays: another server with the right key may be using it.
+      if (!(err instanceof AppError) || err.code !== 'INTEGRATION_NOT_CONFIGURED') throw err;
+      // The servers with the right key read this mailbox: no false alarm, and their status stays as it is.
+      if (hasDifferentKey()) return { ...stats, skipped: 'different ENCRYPTION_KEY' };
+      await MailboxStateModel.updateOne({ organizationId: orgId, accountKey }, { lastError: err.message, lastPolledAt: new Date() }, { upsert: true });
+      if ((err.details as { reason?: string } | undefined)?.reason === 'unreadable_credentials') {
+        await notify({ organizationId: orgId, category: 'integrations', severity: 'error', title: 'Receiving emails stopped', body: err.message, link: '/integrations', permission: 'integrations:manage', dedupeKey: `mailbox-unreadable-${accountKey}-${new Date().toISOString().slice(0, 10)}` });
+      }
+      return { ...stats, error: err.message };
+    }
     const cfg = integ.config;
     const identity = `${integ.credentials.username}@${cfg.imapHost}`;
     await assertPublicHost(cfg.imapHost, mailAllowPrivateHosts);
@@ -169,6 +217,7 @@ export const pollMailbox = async (orgId: string, accountKey: string) => {
           if (fetched && fetched.source) {
             try {
               const parsed = await simpleParser(fetched.source);
+              if (await readReturned(orgId, fetched.source, parsed)) { stats.returned++; await MailboxStateModel.updateOne({ _id: state._id }, { lastUid: uid }); continue; }
               const r = await processInboundEmail(orgId, accountKey, cfg.address, parsed);
               if ('messageId' in r) stats.received++; else reason = r.skipped;
             } catch (err) {
@@ -179,9 +228,10 @@ export const pollMailbox = async (orgId: string, accountKey: string) => {
           if (reason) { stats.ignored++; skipped[reason] = (skipped[reason] ?? 0) + 1; }
           await MailboxStateModel.updateOne({ _id: state._id }, { lastUid: uid });
         }
-        const inc: Record<string, number> = { received: stats.received, ignored: stats.ignored };
+        const inc: Record<string, number> = { received: stats.received, ignored: stats.ignored, returned: stats.returned };
         for (const [k, n] of Object.entries(skipped)) inc[`skippedBy.${k}`] = n;
         await MailboxStateModel.updateOne({ _id: state._id }, { lastPolledAt: new Date(), lastError: null, $inc: inc });
+        stats.returned += await lookBackForReturned(orgId, client, state);
       } finally {
         lock.release();
       }

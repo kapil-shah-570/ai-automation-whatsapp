@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { ArrowRightLeft, LogOut, Power } from 'lucide-react';
-import { Badge, Button, Checkbox, Modal, Select, StatusBadge, Tabs } from '@/components/ui';
+import { LogOut, Power } from 'lucide-react';
+import { Badge, Button, Modal, Select, StatusBadge, Tabs } from '@/components/ui';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import { timeAgo } from '@/lib/utils';
@@ -10,6 +10,7 @@ import type { Role } from '@/types/api';
 import { useRoles } from '../lib/hooks';
 import type { TeamMember } from '../lib/types';
 import { ActivityFeed } from './activity-feed';
+import { HandOver } from './hand-over';
 import { UserUsage } from './user-usage';
 
 const INVALIDATE = [['admin-overview'], ['users'], ['tasks']];
@@ -19,20 +20,14 @@ export const PersonPanel = ({ person, team, onClose }: { person: TeamMember | nu
   const me = useAuthStore((s) => s.me);
   const roles = useRoles();
   const [tab, setTab] = useState('activity');
-  const [toUser, setToUser] = useState('');
-  const [what, setWhat] = useState({ tasks: true, conversations: true, contacts: false });
 
   const update = useMutationToast((v: { role?: Role; status?: string }) => api.patch(`/users/${person!.id}`, v), { success: 'User updated', invalidate: INVALIDATE });
   const signOut = useMutationToast(() => api.post<{ sessionsEnded: number }>(`/admin/users/${person!.id}/sign-out`), { success: 'Signed out of all devices', invalidate: INVALIDATE });
-  const handOver = useMutationToast(() => api.post<{ tasks: number; conversations: number; contacts: number }>(`/admin/users/${person!.id}/hand-over`, { toUserId: toUser, ...what }), {
-    success: (r) => `Moved ${r.tasks} tasks, ${r.conversations} conversations, ${r.contacts} contacts`, invalidate: INVALIDATE, onSuccess: () => setToUser(''),
-  });
 
   if (!person) return null;
   const isMe = person.id === me?.user.id;
   const canEdit = !isMe && !!roles.data?.assignable.includes(person.role);
   const label = (r: string) => roles.data?.roles.find((x) => x.key === r)?.label ?? r;
-  const others = team.filter((u) => u.id !== person.id && u.status === 'active');
 
   return (
     <Modal open onClose={onClose} size="lg" title={person.fullName} description={`${person.email} · last active ${timeAgo(person.lastActiveAt)}`}>
@@ -68,21 +63,7 @@ export const PersonPanel = ({ person, team, onClose }: { person: TeamMember | nu
             <p className="mt-1 text-xs text-muted">Disabling blocks login at once. Hand over their work first so customers are not left waiting.</p>
           </section>
 
-          <section>
-            <h3 className="mb-2 font-medium">Hand over work</h3>
-            <div className="flex flex-wrap items-center gap-3">
-              <Select aria-label="Give the work to" className="w-64" value={toUser} onChange={(e) => setToUser(e.target.value)}>
-                <option value="">Give to…</option>
-                {others.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-              </Select>
-              <Checkbox label={`Open tasks (${person.working.openTasks})`} checked={what.tasks} onChange={(e) => setWhat({ ...what, tasks: e.target.checked })} />
-              <Checkbox label={`Open chats (${person.working.openConversations})`} checked={what.conversations} onChange={(e) => setWhat({ ...what, conversations: e.target.checked })} />
-              <Checkbox label={`Contacts they own (${person.working.contacts})`} checked={what.contacts} onChange={(e) => setWhat({ ...what, contacts: e.target.checked })} />
-            </div>
-            <Button className="mt-3" size="sm" disabled={!toUser || !(what.tasks || what.conversations || what.contacts)} loading={handOver.isPending} onClick={() => handOver.mutate(undefined)}>
-              <ArrowRightLeft className="h-4 w-4" /> Move work
-            </Button>
-          </section>
+          <HandOver person={person} team={team} />
         </div>
       )}
     </Modal>

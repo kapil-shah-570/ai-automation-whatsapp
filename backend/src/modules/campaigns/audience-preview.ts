@@ -46,7 +46,7 @@ export const skipReason = (c: Row, q: Pick<PreviewQuery, 'channel' | 'purpose' |
 
 /** Every contact in the selection, with whether they will get the message and why not. */
 export const previewAudience = async (orgId: string, q: PreviewQuery) => {
-  const base = await audienceFilter(orgId, q.audience);
+  const base = await audienceFilter(orgId, q.audience, q.channel);
   const will = { $and: willGetConditions(q) };
   const and: Record<string, unknown>[] = [base];
   if (q.show === 'will') and.push(will);

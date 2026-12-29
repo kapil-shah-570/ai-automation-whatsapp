@@ -9,10 +9,9 @@ import { Badge, Card, Select, StatusBadge, Tabs } from '@/components/ui';
 import { formatNumber, timeAgo, titleCase } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDataInventory, usePlatform, usePresence } from '@/features/admin/lib/hooks';
+import { hours } from '@/features/admin/lib/labels';
 import type { DataPerson, PresencePerson } from '@/features/admin/lib/types';
 import { OnlineDot } from './_components/online-dot';
-
-const hours = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ''}`.trim());
 
 export default function PeoplePage() {
   const isSuper = useAuthStore((s) => s.me?.user.role === 'super_admin');
@@ -25,17 +24,17 @@ export default function PeoplePage() {
   const maxActive = Math.max(1, ...(p?.daily.map((d) => d.activeUsers) ?? [1]));
 
   const workCols: Column<PresencePerson>[] = [
-    { key: 'name', header: 'Person', cell: (u) => <div className="flex items-center gap-2"><OnlineDot on={u.online} /><div><p className="font-medium">{u.fullName}</p><p className="text-xs text-muted">{u.email}</p></div></div> },
+    { key: 'name', header: 'Person', cell: (u) => <div className="flex items-center gap-2"><OnlineDot on={u.online} /><div><Link className="font-medium hover:underline" href={`/users/${u.id}`}>{u.fullName}</Link><p className="text-xs text-muted">{u.email}</p></div></div> },
     { key: 'role', header: 'Role', cell: (u) => <div className="space-y-1"><Badge tone="blue">{titleCase(u.role)}</Badge>{u.status !== 'active' && <StatusBadge status={u.status} />}</div> },
     { key: 'seen', header: 'Last seen', cell: (u) => <span className="whitespace-nowrap text-sm">{u.online ? <span className="font-medium text-green-600">Online now</span> : u.lastSeenAt ? timeAgo(u.lastSeenAt) : 'Never'}</span> },
     { key: 'today', header: 'Time today', cell: (u) => <span className="tabular-nums">{u.minutesToday ? hours(u.minutesToday) : '—'}</span> },
     { key: 'days', header: `Days active (${days}d)`, cell: (u) => <span className="tabular-nums">{u.activeDays}</span> },
     { key: 'total', header: `Time (${days}d)`, cell: (u) => <span className="tabular-nums">{u.minutes ? hours(u.minutes) : '—'}</span> },
-    { key: 'see', header: '', className: 'text-right', cell: (u) => <Link className="text-sm text-brand-600 hover:underline" href={`/activity?user=${u.id}`}>What they did</Link> },
+    { key: 'see', header: '', className: 'text-right', cell: (u) => <Link className="text-sm text-brand-600 hover:underline" href={`/users/${u.id}`}>What they did</Link> },
   ];
   const n = (v: number, href?: string) => (v ? (href ? <Link className="tabular-nums hover:underline" href={href}>{formatNumber(v)}</Link> : <span className="tabular-nums">{formatNumber(v)}</span>) : <span className="text-muted">0</span>);
   const dataCols: Column<DataPerson>[] = [
-    { key: 'name', header: 'Person', cell: (u) => <div><p className="font-medium">{u.fullName}</p><p className="text-xs text-muted">{titleCase(u.role)}</p></div> },
+    { key: 'name', header: 'Person', cell: (u) => <div><Link className="font-medium hover:underline" href={`/users/${u.id}`}>{u.fullName}</Link><p className="text-xs text-muted">{titleCase(u.role)}</p></div> },
     { key: 'created', header: 'Contacts created', cell: (u) => <div>{n(u.contactsCreated)}{u.contactsFromImports > 0 && <p className="text-xs text-muted">{formatNumber(u.contactsFromImports)} from files</p>}</div> },
     { key: 'owned', header: 'Contacts they own', cell: (u) => n(u.contactsOwned) },
     { key: 'searches', header: 'Lead searches', cell: (u) => <div>{n(u.leadSearches, `/leads?userId=${u.id}`)}{u.lastLeadSearchAt && <p className="text-xs text-muted">last {timeAgo(u.lastLeadSearchAt)}</p>}</div> },

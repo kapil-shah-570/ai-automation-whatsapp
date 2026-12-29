@@ -85,3 +85,23 @@ export interface AdminLeadSearch {
   _id: string; keyword: string; location: string; source: string; status: string; createdAt: string; completedAt?: string;
   progress: { found: number; enriched: number; toEnrich: number }; createdBy?: { _id: string; fullName: string } | null; error?: string;
 }
+
+// ---------- accounts: one person's whole record ----------
+export interface Work {
+  emails: number; emailsNotSent: number; emailsWaiting: number; whatsapp: number; whatsappNotSent: number; whatsappWaiting: number;
+  leadSearches: number; leadsFound: number; contactsAdded: number; bulkSends: number; fileImports: number; minutes: number;
+}
+/** Passwords are stored one-way: only whether one is set is known. */
+export interface Account extends User { organization: string; hasPassword: boolean; passwordChangedAt: string | null; googleLinked: boolean; signupMethod?: SignupMethod; lastSeenAt?: string; online: boolean }
+export interface AccountRow extends Account { work: Work }
+export interface AccountDetail extends Account {
+  sessions: number; timezone: string; firstDay: string; today: string;
+  /** False for another organization: customers and message texts are left out. */
+  ownOrganization: boolean;
+  /** Why the login cannot be changed here; null when it can. */
+  locked: string | null;
+  totals: Record<'today' | 'week' | 'month' | 'year' | 'all', Work>;
+}
+export type WorkPeriod = 'day' | 'week' | 'month' | 'year';
+export interface AccountWork { from: string; to: string; period: WorkPeriod; timezone: string; rows: ({ start: string } & Work)[]; totals: Work }
+export type AccountMessage = MessageRecord & { /** The recipient and text belong to another organization. */ private?: boolean };

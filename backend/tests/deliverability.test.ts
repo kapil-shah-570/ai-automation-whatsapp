@@ -163,7 +163,7 @@ describe('campaign reputation guard', () => {
     await finalizeRunningCampaigns();
     const paused = await CampaignModel.findById(camp._id).lean();
     expect(paused!.status).toBe('paused');
-    expect(paused!.autoPaused?.reason).toMatch(/10 addresses bounced/);
+    expect(paused!.autoPaused?.reason).toMatch(/10 emails came back undelivered/);
     const end = Date.now() + 8000;
     while (Date.now() < end && !(await NotificationModel.exists({ organizationId: orgId, title: /paused automatically/ }))) await new Promise((r) => setTimeout(r, 150));
     expect(await NotificationModel.exists({ organizationId: orgId, title: /paused automatically/ })).toBeTruthy();

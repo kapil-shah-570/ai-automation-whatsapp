@@ -12,7 +12,7 @@ import { usePermission } from '@/lib/permissions';
 import { formatNumber } from '@/lib/utils';
 import { toast } from '@/stores/toast-store';
 import type { Campaign, CampaignAudience, Integration } from '@/types/api';
-import { EMAIL_PROVIDERS, channelLabel, channelsOf, isPast, parseMode, type Channel, type WaContent, type Who } from './_lib/send-utils';
+import { EMAIL_PROVIDERS, channelLabel, channelsOf, isPast, parseMode, type Channel, type SentBefore, type WaContent, type Who } from './_lib/send-utils';
 import { emailContent, emailHasBody, emptyEmail, type EmailDraft } from '@/components/compose/compose-api';
 import { ChannelTabs } from './_components/channel-tabs';
 import { AudienceStep } from './_components/audience-step';
@@ -38,11 +38,15 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
   // "Send another message" from an earlier send: /send/whatsapp?campaign=<id>&group=read
   const search = useSearchParams();
   const fromCampaign = search.get('campaign');
+  // Opened from one Excel file in Contacts: /send/whatsapp?file=<id>
+  const fromFile = search.get('file');
   const followQ = useQuery({
     queryKey: ['follow-up', fromCampaign, search.get('group')], enabled: !!fromCampaign,
     queryFn: () => api.get<{ campaign: { name: string }; group: string; customerIds: string[]; total: number }>(`/campaigns/${fromCampaign}/follow-up?group=${search.get('group') ?? 'all'}`),
   });
-  const [who, setWho] = useState<Who>(fromCampaign ? 'campaign' : 'all');
+  const [who, setWho] = useState<Who>(fromCampaign ? 'campaign' : fromFile ? 'file' : 'all');
+  const [fileIds, setFileIds] = useState<string[]>(fromFile ? [fromFile] : []);
+  const [sentBefore, setSentBefore] = useState<SentBefore>('');
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [waMode, setWaMode] = useState<WaMode>('template');
   const [tag, setTag] = useState('');
@@ -68,11 +72,12 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
   const followIds = followQ.data?.customerIds;
   const audience: CampaignAudience | null = useMemo(() => {
     if (who === 'all') return { type: 'all' };
+    if (who === 'file') return fileIds.length ? { type: 'file', importIds: fileIds, ...(sentBefore ? { sentBefore } : {}) } : null;
     if (who === 'tag') return tag.trim() ? { type: 'rules', rules: { match: 'all', conditions: [{ field: 'tags', operator: 'in', value: [tag.trim()] }] } } : null;
     if (who === 'pick') { const ids = Object.keys(picked); return ids.length ? { type: 'customers', customerIds: ids } : null; }
     if (who === 'campaign') return followIds?.length ? { type: 'customers', customerIds: followIds } : null;
     return segmentId ? { type: 'segment', segmentId } : null;
-  }, [who, tag, segmentId, picked, followIds]);
+  }, [who, tag, segmentId, picked, followIds, fileIds, sentBefore]);
   // Written messages and instant templates only reach people who wrote in the last 24 hours.
   const needsWindow = wa?.type === 'text' || waInstant;
   const [debounced, setDebounced] = useState(audience);
@@ -142,7 +147,7 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
-          <AudienceStep who={who} setWho={setWho} tag={tag} setTag={setTag} segmentId={segmentId} setSegmentId={setSegmentId} purpose={purpose} setPurpose={setPurpose} lockMarketing={channels.includes('whatsapp') && waMarketing}
+          <AudienceStep who={who} setWho={setWho} fileIds={fileIds} setFileIds={setFileIds} sentBefore={sentBefore} setSentBefore={setSentBefore} tag={tag} setTag={setTag} segmentId={segmentId} setSegmentId={setSegmentId} purpose={purpose} setPurpose={setPurpose} lockMarketing={channels.includes('whatsapp') && waMarketing}
             picked={picked} setPicked={setPicked} followUp={followQ.data ? { name: followQ.data.campaign.name, group: followQ.data.group, total: followQ.data.total } : null} />
           {channels.includes('whatsapp') && (
             <WhatsAppMessage n={2} wa={wa} mode={waMode}

@@ -15,7 +15,7 @@ export function CampaignForm({ value, onChange, lockChannel }: { value: Campaign
   const templates = useQuery({ queryKey: ['email-templates', 'all'], queryFn: () => api.list<EmailTemplate>('/email/templates?limit=100'), enabled: value.channel === 'email' });
   const [debouncedAudience, setDebounced] = useState(value.audience);
   useEffect(() => { const t = setTimeout(() => setDebounced(value.audience), 400); return () => clearTimeout(t); }, [value.audience]);
-  const audienceReady = debouncedAudience.type === 'segment' ? !!debouncedAudience.segmentId : debouncedAudience.type === 'rules' ? debouncedAudience.rules.conditions.length > 0 : debouncedAudience.type === 'all' || debouncedAudience.customerIds.length > 0;
+  const audienceReady = debouncedAudience.type === 'segment' ? !!debouncedAudience.segmentId : debouncedAudience.type === 'rules' ? debouncedAudience.rules.conditions.length > 0 : debouncedAudience.type === 'all' || debouncedAudience.type === 'file' || debouncedAudience.customerIds.length > 0;
   const estimate = useQuery({ queryKey: ['campaign-estimate', value.channel, debouncedAudience], queryFn: () => api.post<{ total: number; reachable: number; optedIn: number }>('/campaigns/estimate', { channel: value.channel, audience: debouncedAudience }), enabled: audienceReady, retry: false });
   const wa = value.whatsapp as { template?: { name: string; components?: { parameters: { text: string }[] }[] } } | null;
 
@@ -33,6 +33,8 @@ export function CampaignForm({ value, onChange, lockChannel }: { value: Campaign
       <Card><CardHeader title="2. Audience" actions={estimate.data && <div className="flex gap-2"><Badge>{formatNumber(estimate.data.total)} matched</Badge><Badge tone="blue">{formatNumber(estimate.data.reachable)} reachable</Badge><Badge tone="green">{formatNumber(estimate.data.optedIn)} opted in</Badge></div>} /><CardBody className="space-y-4">
         <Select className="w-56" aria-label="Audience type" value={value.audience.type} onChange={(e) => set({ audience: e.target.value === 'all' ? { type: 'all' } : e.target.value === 'segment' ? { type: 'segment', segmentId: '' } : { type: 'rules', rules: { match: 'all', conditions: [{ field: 'tags', operator: 'in', value: [] }] } } })}>
           <option value="all">All contacts</option><option value="segment">Saved segment</option><option value="rules">Custom rules</option>
+          {value.audience.type === 'file' && <option value="file">Excel files</option>}
+          {value.audience.type === 'customers' && <option value="customers">Picked people</option>}
         </Select>
         {value.audience.type === 'segment' && (
           <Select aria-label="Segment" value={value.audience.segmentId} onChange={(e) => set({ audience: { type: 'segment', segmentId: e.target.value } })}>
@@ -40,6 +42,7 @@ export function CampaignForm({ value, onChange, lockChannel }: { value: Campaign
           </Select>
         )}
         {value.audience.type === 'rules' && <RuleBuilder value={value.audience.rules} onChange={(rules: RuleSet) => set({ audience: { type: 'rules', rules } })} />}
+        {value.audience.type === 'file' && <p className="text-sm text-muted">{value.audience.importIds.length} Excel file(s)</p>}
         {value.audience.type === 'customers' && <p className="text-sm text-muted">{value.audience.customerIds.length} selected customer(s)</p>}
         {value.purpose === 'marketing' && estimate.data && estimate.data.optedIn < estimate.data.reachable && <p className="text-xs text-amber-700 dark:text-amber-400">{formatNumber(estimate.data.reachable - estimate.data.optedIn)} reachable customer(s) have not opted in. They will be skipped and logged as blocked.</p>}
       </CardBody></Card>

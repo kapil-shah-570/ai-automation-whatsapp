@@ -12,7 +12,7 @@ const ICONS = { action: MousePointerClick, customer: UserRound, message: Message
 const KIND_LABEL = { action: 'Action', customer: 'Contact', message: 'Message', page: 'Page' };
 
 /** Everything one person did, newest first, with "Load more". `base` picks the list: own team, or signups (platform owner). */
-export const ActivityFeed = ({ userId, base = '/admin/users' }: { userId: string; base?: '/admin/users' | '/admin/signups' }) => {
+export const ActivityFeed = ({ userId, base = '/admin/users' }: { userId: string; base?: '/admin/users' | '/admin/signups' | '/admin/accounts' }) => {
   const [kind, setKind] = useState('');
   const q = useInfiniteQuery({
     queryKey: ['admin-activity', base, userId, kind],

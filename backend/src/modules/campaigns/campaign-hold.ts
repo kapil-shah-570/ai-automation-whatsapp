@@ -1,12 +1,18 @@
 import { CampaignModel } from './campaign.model';
+import { MessageModel } from '../conversations/message.model';
 
 /**
- * True when a queued message belongs to a paused campaign. Send workers then leave it queued (nothing goes out)
- * and resuming the campaign releases it again. Without this, pausing only stopped new batches while every
- * already-queued message still went out.
+ * Whether a queued message must not go out now. Checked by the send workers for every message:
+ * - paused: it stays queued, and resuming the campaign releases it again.
+ * - cancelled: the campaign was cancelled or deleted. Messages made while that happened were not in the list that got
+ *   cancelled, and used to go out anyway.
  */
-export const heldByCampaign = async (campaignId?: unknown) => {
-  if (!campaignId) return false;
+export const campaignStop = async (campaignId?: unknown): Promise<'paused' | 'cancelled' | null> => {
+  if (!campaignId) return null;
   const c = await CampaignModel.findById(campaignId).select('status').lean();
-  return c?.status === 'paused';
+  if (!c || c.status === 'cancelled') return 'cancelled';
+  return c.status === 'paused' ? 'paused' : null;
 };
+
+export const cancelQueued = (messageId: unknown) =>
+  MessageModel.updateOne({ _id: messageId, status: 'queued' }, { status: 'cancelled', $push: { statusHistory: { status: 'cancelled', at: new Date() } } } as never);

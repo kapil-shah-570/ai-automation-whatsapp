@@ -4,13 +4,16 @@ import { Users } from 'lucide-react';
 import { Field, Input, Select } from '@/components/ui';
 import { api } from '@/lib/api-client';
 import type { Segment } from '@/types/api';
-import { FOLLOW_UP_LABELS, type Who } from '../_lib/send-utils';
+import { FOLLOW_UP_LABELS, type SentBefore, type Who } from '../_lib/send-utils';
 import { ContactPicker } from './contact-picker';
+import { FilePicker } from './file-picker';
 import { ChoiceCard } from './choice-card';
 import { SendStep } from './send-step';
 
 interface Props {
   who: Who; setWho: (w: Who) => void;
+  fileIds: string[]; setFileIds: (ids: string[]) => void;
+  sentBefore: SentBefore; setSentBefore: (s: SentBefore) => void;
   tag: string; setTag: (t: string) => void;
   segmentId: string; setSegmentId: (s: string) => void;
   purpose: 'marketing' | 'service'; setPurpose: (p: 'marketing' | 'service') => void;
@@ -22,16 +25,17 @@ interface Props {
 }
 
 /** Step 1: who receives it, and whether it is a promotion or a service update. */
-export function AudienceStep({ who, setWho, tag, setTag, segmentId, setSegmentId, purpose, setPurpose, lockMarketing, picked, setPicked, followUp }: Props) {
+export function AudienceStep({ who, setWho, fileIds, setFileIds, sentBefore, setSentBefore, tag, setTag, segmentId, setSegmentId, purpose, setPurpose, lockMarketing, picked, setPicked, followUp }: Props) {
   const segments = useQuery({ queryKey: ['segments', 'all'], queryFn: () => api.list<Segment>('/segments?limit=100'), enabled: who === 'segment' });
   return (
     <SendStep n={1} title="Who should receive it?" icon={<Users className="h-5 w-5" />}>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {([['all', 'All contacts'], ['tag', 'Contacts with a tag'], ['segment', 'A saved group'], ['pick', 'Pick people']] as [Who, string][]).map(([k, l]) => (
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+        {([['all', 'All contacts'], ['file', 'Excel / CSV files'], ['tag', 'Contacts with a tag'], ['segment', 'A saved group'], ['pick', 'Pick people']] as [Who, string][]).map(([k, l]) => (
           <ChoiceCard key={k} active={who === k} onClick={() => setWho(k)}>{l}</ChoiceCard>
         ))}
         {followUp && <ChoiceCard active={who === 'campaign'} onClick={() => setWho('campaign')} sub={`${followUp.total} ${FOLLOW_UP_LABELS[followUp.group] ?? 'people'}`}>From “{followUp.name}”</ChoiceCard>}
       </div>
+      {who === 'file' && <FilePicker selected={fileIds} onChange={setFileIds} sentBefore={sentBefore} setSentBefore={setSentBefore} />}
       {who === 'pick' && <ContactPicker selected={picked} onChange={setPicked} />}
       {who === 'tag' && <Field label="Tag" hint="Exactly as it appears on the contact, e.g. vip"><Input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="vip" /></Field>}
       {who === 'segment' && (

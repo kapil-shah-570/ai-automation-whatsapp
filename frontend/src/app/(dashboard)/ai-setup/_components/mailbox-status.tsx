@@ -2,7 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api-client';
 
-interface MailboxStatus { address: string; status: string; lastCheckedAt: string | null; error: string | null; received: number; skipped: number; skippedBy: Record<string, number> }
+interface MailboxStatus { address: string; status: string; lastCheckedAt: string | null; error: string | null; received: number; returned?: number; skipped: number; skippedBy: Record<string, number> }
 
 /** Plain words for why an email was not put in the Inbox. */
 const REASONS: Record<string, string> = {
@@ -31,6 +31,7 @@ export function MailboxStatusList() {
             <p className="font-medium">{b.address}</p>
             <p className="text-muted">
               {b.lastCheckedAt ? `Checked ${ago(b.lastCheckedAt, now)}` : 'Not checked yet'} · {b.received} put in the Inbox
+              {!!b.returned && ` · ${b.returned} of your emails came back undelivered`}
               {b.skipped > 0 && ` · ${b.skipped} skipped${skipped.length ? ` (${skipped.join(', ')})` : ''}`}
             </p>
             {b.error && <p className="text-red-600 dark:text-red-400">{b.error}</p>}

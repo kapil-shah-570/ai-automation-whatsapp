@@ -14,6 +14,7 @@ const write = authorize('customers:write');
 
 customersRouter.get('/', read, validate({ query: v.listCustomersQuery }), h(c.list));
 customersRouter.get('/facets', read, h(c.facets));
+customersRouter.get('/files', read, h(c.files));
 customersRouter.get('/duplicates', read, h(c.duplicates));
 customersRouter.get('/export', authorize('customers:export'), validate({ query: v.listCustomersQuery.omit({ page: true, limit: true }) }), h(c.exportCsv));
 customersRouter.post('/', write, validate({ body: v.createCustomerSchema }), h(c.create));

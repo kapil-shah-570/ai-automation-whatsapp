@@ -6,6 +6,7 @@ import { asyncHandler as h } from '../../common/utils/async-handler';
 import { ok } from '../../common/responses';
 import { audit } from '../audit-logs/audit-logs.service';
 import * as svc from './admin.service';
+import { accountsRouter } from './accounts.routes';
 import * as signups from './signups.service';
 import * as usage from './usage.service';
 import { SEND_KINDS } from './usage.model';
@@ -22,6 +23,8 @@ const activityQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).
 /** Admin control center: everything here needs users:manage (organization admins). */
 export const adminRouter = Router();
 adminRouter.use(authenticate, authorize('users:manage'));
+/** Every account: what each person did, their login and the controls for it. */
+adminRouter.use('/accounts', accountsRouter);
 
 adminRouter.get('/overview', validate({ query: z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }) }), h(async (req, res) => ok(res, await svc.teamOverview(req.auth!.orgId, req.vquery.days))));
 

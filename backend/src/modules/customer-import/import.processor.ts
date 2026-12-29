@@ -54,11 +54,12 @@ export const mapRow = (raw: Record<string, string>, mapping: Record<string, stri
     if ((LEAD_STATUSES as readonly string[]).includes(s)) doc.leadStatus = s;
     else { errors.push({ field: 'leadStatus', message: `Unknown lead status (allowed: ${LEAD_STATUSES.join(', ')})`, value: doc.leadStatus }); delete doc.leadStatus; }
   }
-  if (!doc.fullName) doc.fullName = doc.email ?? doc.phone ?? '';
+  const noName = !doc.fullName;
+  if (noName) doc.fullName = doc.email ?? doc.phone ?? '';
   const fatal = !doc.fullName ? 'Row has no name, phone or email' : !doc.phone && !doc.email ? 'Row needs a valid phone or email' : null;
   if (!Object.keys(doc.address).length) delete doc.address;
   if (!Object.keys(doc.customFields).length) delete doc.customFields;
-  return { doc, errors, fatal };
+  return { doc, errors, fatal, noName };
 };
 
 export const processImport = async (job: Job<{ importId: string; organizationId: string }>) => {
@@ -83,7 +84,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
   const errors: RowError[] = [];
   const errorRows: string[] = [];
   let processed = 0, created = 0, updated = 0, skipped = 0, errorCount = 0;
-  let buffer: { row: number; raw: Record<string, string>; doc: Record<string, any> }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let buffer: { row: number; raw: Record<string, string>; doc: Record<string, any>; noName: boolean }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
 
   const recordError = (row: number, raw: Record<string, string>, e: Omit<RowError, 'row'>, countRow = true) => {
     if (errors.length < MAX_STORED_ERRORS) errors.push({ row, ...e });
@@ -99,13 +100,18 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
     const byEmail = new Map(existing.filter((e) => e.email).map((e) => [e.email!, e]));
     const inserts: Record<string, unknown>[] = [];
     const ops: Parameters<typeof CustomerModel.bulkWrite>[0] = [];
+    const matchedIds: unknown[] = []; // already in Contacts, and also in this file
     const opRows: typeof buffer = []; // the file row behind each update
     for (const b of buffer) {
       const match = (b.doc.phone && byPhone.get(b.doc.phone)) || (b.doc.email && byEmail.get(b.doc.email));
       if (match) {
+        matchedIds.push(match._id);
         if (opts.duplicateStrategy === 'update') {
-          const { customFields, tags, ...rest } = b.doc;
+          const { customFields, tags, address, ...rest } = b.doc;
           const set: Record<string, unknown> = { ...rest, lastActivityAt: now };
+          // Only what the file really has: no name in the row keeps the saved name, and a city does not erase the street.
+          if (b.noName) delete set.fullName;
+          for (const [k, v] of Object.entries(address ?? {})) set[`address.${k}`] = v;
           for (const [k, v] of Object.entries(customFields ?? {})) set[`customFields.${k}`] = v;
           // never overwrite an existing opt-out via import
           delete set.consent;
@@ -123,6 +129,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
           tags: [...new Set([...(b.doc.tags ?? []), ...(opts.tags ?? [])])],
           source: b.doc.source ?? opts.source ?? 'import',
           importId: imp._id,
+          importIds: [imp._id],
           createdBy: imp.createdBy,
           consent: {
             whatsapp: { status: opts.consentConfirmed ? opts.consentWhatsapp : 'unknown', ...consentAt },
@@ -133,6 +140,8 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
         });
       }
     }
+    // Whether updated or skipped as a duplicate, the person is in this file: show them under it.
+    if (matchedIds.length) await CustomerModel.updateMany({ _id: { $in: matchedIds }, organizationId: orgId }, { $addToSet: { importIds: imp._id } }, { timestamps: false });
     if (ops.length) {
       let failed = 0;
       try {
@@ -171,7 +180,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
   try {
     for await (const { rowNumber, data } of streamRows(imp.filePath, imp.fileKind as FileKind)) {
       processed++;
-      const { doc, errors: rowErrs, fatal } = mapRow(data, mapping, { defaultCountry: opts.defaultCountry ?? undefined });
+      const { doc, errors: rowErrs, fatal, noName } = mapRow(data, mapping, { defaultCountry: opts.defaultCountry ?? undefined });
       if (fatal) { recordError(rowNumber, data, { field: 'row', message: fatal }); }
       else {
         rowErrs.forEach((e) => recordError(rowNumber, data, e, false));
@@ -180,7 +189,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
         else {
           if (doc.phone) seenPhones.add(doc.phone);
           if (doc.email) seenEmails.add(doc.email);
-          buffer.push({ row: rowNumber, raw: data, doc });
+          buffer.push({ row: rowNumber, raw: data, doc, noName });
         }
       }
       if (buffer.length >= CHUNK || processed % CHUNK === 0) {

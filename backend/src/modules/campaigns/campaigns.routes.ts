@@ -21,6 +21,7 @@ const audienceSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('segment'), segmentId: oid }),
   z.object({ type: z.literal('rules'), rules: ruleSetSchema }),
   z.object({ type: z.literal('customers'), customerIds: z.array(oid).min(1).max(10_000) }),
+  z.object({ type: z.literal('file'), importIds: z.array(oid).min(1).max(100), sentBefore: z.enum(['yes', 'no']).optional() }),
 ]);
 const contentSchema = z.object({
   whatsapp: outboundSchema.optional(),

@@ -18,6 +18,7 @@ Shared or "web hosting" plans cannot run this project.
 5. **Secrets.** `cp backend/.env.example backend/.env && chmod 600 backend/.env`, then set:
    - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY`: a different value for each, from `openssl rand -hex 32`. The API refuses to start with the example values.
      If you bring an existing database, keep its `ENCRYPTION_KEY`, or every connected account must be connected again.
+     Every server that uses the same database (also your own computer) needs the **same** `ENCRYPTION_KEY`. A server with another key says so when it starts, does not check mailboxes, and refuses to save connections, so it cannot damage the ones already there. If the old key is lost, run `npm run key:use-this` once in `backend/` (in the Docker image: `node dist/scripts/use-this-key.js`), restart, and enter the passwords again. Better still, give your own computer its own database.
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD`: the owner's sign-in for the admin site. Use a strong password.
    - `SMTP_*` and `SYSTEM_EMAIL_FROM`: sign-up codes and password resets are sent with these. Without them nobody can sign up by email.
    - An AI key, and the Google, WhatsApp and social keys you use (below).

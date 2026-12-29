@@ -1,9 +1,9 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Plus, Settings2, Upload } from 'lucide-react';
+import { ArrowLeft, Download, Mail, MessageCircle, Plus, Settings2, Upload } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { SearchInput } from '@/components/shared/search-input';
 import { DataTable, type Column } from '@/components/tables/data-table';
@@ -21,13 +21,14 @@ import { toast } from '@/stores/toast-store';
 import { LEAD_STATUSES } from '@/constants/crm';
 import type { Customer, Segment, User } from '@/types/api';
 
+/** Which contacts to show: one imported file, those from no file, or everyone. */
+export interface CustomersScope { title: string; importId?: string; segmentId?: string; tags?: string; backToFiles?: boolean }
 interface Facets { tags: string[]; categories: string[]; sources: string[]; countries: string[] }
 
-export function CustomersView() {
+export function CustomersView({ scope }: { scope: CustomersScope }) {
   const router = useRouter();
   const can = usePermission();
-  const sp = useSearchParams();
-  const list = usePagedList<Customer>('customers', '/customers', { sort: '-createdAt', segmentId: sp.get('segmentId') ?? undefined, tags: sp.get('tags') ?? undefined });
+  const list = usePagedList<Customer>('customers', '/customers', { sort: '-createdAt', importId: scope.importId, segmentId: scope.segmentId, tags: scope.tags });
   const facets = useQuery({ queryKey: ['customer-facets'], queryFn: () => api.get<Facets>('/customers/facets') });
   const segments = useQuery({ queryKey: ['segments', 'all'], queryFn: () => api.list<Segment>('/segments?limit=100') });
   const users = useQuery({ queryKey: ['users', 'all'], queryFn: () => api.get<User[]>('/users?limit=200') });
@@ -70,7 +71,12 @@ export function CustomersView() {
 
   return (
     <RequirePermission permission="customers:read">
-      <PageHeader title="Customers" description="Your CRM: every contact, their consent, and their history." actions={<>
+      {scope.backToFiles && <Link href="/customers" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-default"><ArrowLeft className="h-4 w-4" /> All Excel and CSV files</Link>}
+      <PageHeader title={scope.title} description={scope.importId && scope.importId !== 'none' ? 'Only the contacts from this file.' : 'Every contact, their consent, and their history.'} actions={<>
+        {scope.importId && scope.importId !== 'none' && can('campaigns:write') && <>
+          <Link href={`/send/whatsapp?file=${scope.importId}`}><Button variant="outline"><MessageCircle className="h-4 w-4" /> Send WhatsApp</Button></Link>
+          <Link href={`/send/email?file=${scope.importId}`}><Button variant="outline"><Mail className="h-4 w-4" /> Send email</Button></Link>
+        </>}
         {can('settings:manage') && <Button variant="outline" onClick={() => setFieldsOpen(true)}><Settings2 className="h-4 w-4" /> Custom fields</Button>}
         {can('customers:export') && <Button variant="outline" onClick={exportCsv}><Download className="h-4 w-4" /> Export</Button>}
         {can('imports:manage') && <Link href="/imports"><Button variant="outline"><Upload className="h-4 w-4" /> Import</Button></Link>}

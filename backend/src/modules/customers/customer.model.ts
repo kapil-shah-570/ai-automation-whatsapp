@@ -45,7 +45,10 @@ const customerSchema = new Schema(
     lastActivityAt: { type: Date, default: () => new Date() },
     lastContactedAt: Date,
     lastInboundAt: Date,
+    /** The file that created this contact. */
     importId: { type: Schema.Types.ObjectId, ref: 'CustomerImport' },
+    /** Every imported file this contact was in (one person can be in several Excel files). */
+    importIds: { type: [Schema.Types.ObjectId], ref: 'CustomerImport', default: [] },
     archivedAt: Date,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
@@ -60,6 +63,8 @@ customerSchema.index({ organizationId: 1, tags: 1 });
 customerSchema.index({ organizationId: 1, leadStatus: 1 });
 customerSchema.index({ organizationId: 1, assignedTo: 1 });
 customerSchema.index({ organizationId: 1, archivedAt: 1 });
+customerSchema.index({ organizationId: 1, importIds: 1 });
+customerSchema.index({ organizationId: 1, importId: 1 });
 customerSchema.index({ organizationId: 1, lastActivityAt: -1 });
 customerSchema.index({ fullName: 'text', email: 'text', companyName: 'text', phone: 'text' });
 

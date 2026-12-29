@@ -29,7 +29,8 @@ export const QUEUE_POLICIES: Record<QueueName, { attempts: number; backoffMs: nu
   ai: { attempts: 3, backoffMs: 5_000, concurrency: 4, timeoutMs: 10 * 60_000 },
   social: { attempts: 4, backoffMs: 30_000, concurrency: 3, timeoutMs: 120_000 },
   workflows: { attempts: 3, backoffMs: 5_000, concurrency: 10, timeoutMs: 120_000 },
-  notifications: { attempts: 3, backoffMs: 5_000, concurrency: 10, timeoutMs: 30_000 },
+  // Retries after 1, 2, 4 and 8 minutes: a mail server that says "too many messages" needs time, not a quick retry.
+  notifications: { attempts: 5, backoffMs: 60_000, concurrency: 3, timeoutMs: 30_000 },
   scheduled: { attempts: 2, backoffMs: 30_000, concurrency: 2, timeoutMs: 10 * 60_000 },
   analytics: { attempts: 2, backoffMs: 30_000, concurrency: 1, timeoutMs: 10 * 60_000 },
 };

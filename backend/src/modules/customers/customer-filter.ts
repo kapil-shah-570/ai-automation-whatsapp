@@ -3,6 +3,13 @@ import { escapeRegex } from '../../common/utils/pagination';
 import type { ListCustomersQuery } from './customers.validators';
 import { rulesToMongo, type RuleSet } from '../customer-segments/segment-rules';
 
+/** Contacts of the given imported file(s), or of no file ('none'). Those imported before importIds existed only carry importId. */
+export const fileCondition = (files: string | string[]): Record<string, unknown> => {
+  if (files === 'none') return { importId: null, 'importIds.0': { $exists: false } };
+  const ids = { $in: [files].flat().map((f) => new Types.ObjectId(f)) };
+  return { $or: [{ importIds: ids }, { importId: ids }] };
+};
+
 /** Translates list filters (+ optional segment rules) into a tenant-scoped Mongo filter. */
 export const buildCustomerFilter = (orgId: string, q: Partial<ListCustomersQuery>, segmentRules?: RuleSet) => {
   const and: Record<string, unknown>[] = [{ organizationId: new Types.ObjectId(orgId) }];
@@ -17,6 +24,7 @@ export const buildCustomerFilter = (orgId: string, q: Partial<ListCustomersQuery
   if (q.category) and.push({ category: q.category });
   if (q.country) and.push({ country: q.country.toUpperCase() });
   if (q.source) and.push({ source: q.source });
+  if (q.importId) and.push(fileCondition(q.importId));
   if (q.assignedTo) and.push({ assignedTo: new Types.ObjectId(q.assignedTo) });
   if (q.consentWhatsapp) and.push({ 'consent.whatsapp.status': q.consentWhatsapp });
   if (q.consentEmail) and.push({ 'consent.email.status': q.consentEmail });

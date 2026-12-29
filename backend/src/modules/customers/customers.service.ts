@@ -9,6 +9,7 @@ import type { ListCustomersQuery } from './customers.validators';
 import { SegmentModel } from '../customer-segments/segment.model';
 import { OrganizationModel } from '../organizations/organization.model';
 import { TaskModel } from '../crm/task.model';
+import { CustomerImportModel } from '../customer-import/import.model';
 import { UserModel } from '../users/user.model';
 import { BadRequest, Conflict, NotFound } from '../../common/errors';
 import { normalizePhone } from '../../common/utils/phone';
@@ -259,6 +260,7 @@ export const mergeCustomers = async (orgId: string, actorId: string, targetId: s
   for (const s of sources) {
     for (const f of fields) if (!target.get(f) && s.get(f)) { freed[f] = s.get(f); taken[f] = s; }
     target.tags = [...new Set([...target.tags, ...s.tags])];
+    for (const f of [...s.importIds, ...(s.importId ? [s.importId] : [])]) if (!target.importIds.some((x) => x.equals(f))) target.importIds.push(f);
     for (const [k, v] of s.customFields ?? []) if (!target.customFields.has(k)) target.customFields.set(k, v);
   }
   await ActivityModel.updateMany({ organizationId: orgId, customerId: { $in: sourceIds } }, { customerId: targetId });
@@ -280,6 +282,24 @@ export const facets = async (orgId: string) => {
   ]);
   const clean = (a: unknown[]) => (a.filter(Boolean) as string[]).sort();
   return { tags: clean(tags), categories: clean(categories), sources: clean(sources), countries: clean(countries) };
+};
+
+/** Imported files with how many (not archived) contacts each holds now, newest first. A contact in two files counts in both. */
+export const contactFiles = async (orgId: string) => {
+  const rows = await CustomerModel.aggregate<{ _id: Types.ObjectId | null; count: number }>([
+    { $match: { organizationId: new Types.ObjectId(orgId), archivedAt: null } },
+    { $project: { f: { $setUnion: [{ $ifNull: ['$importIds', []] }, { $cond: [{ $ifNull: ['$importId', false] }, ['$importId'], []] }] } } },
+    { $unwind: { path: '$f', preserveNullAndEmptyArrays: true } },
+    { $group: { _id: { $ifNull: ['$f', null] }, count: { $sum: 1 } } },
+  ]);
+  const counts = new Map(rows.map((r) => [String(r._id), r.count]));
+  const [total, imports] = await Promise.all([
+    CustomerModel.countDocuments({ organizationId: orgId, archivedAt: null }),
+    // Files that were only uploaded, or cancelled before anything was saved, are not shown.
+    CustomerImportModel.find({ organizationId: orgId, $or: [{ status: { $nin: ['uploaded', 'cancelled'] } }, { _id: { $in: rows.map((r) => r._id).filter(Boolean) } }] })
+      .select('fileName fileKind status createdAt').sort({ createdAt: -1 }).lean(),
+  ]);
+  return { total, withoutFile: counts.get('null') ?? 0, files: imports.map((i) => ({ ...i, contacts: counts.get(String(i._id)) ?? 0 })) };
 };
 
 /** GDPR-style export of everything held about a customer. */

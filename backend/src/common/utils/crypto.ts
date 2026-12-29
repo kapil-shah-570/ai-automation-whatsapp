@@ -23,6 +23,12 @@ export const decrypt = (payload: string): string => {
 export const encryptJson = (obj: unknown) => encrypt(JSON.stringify(obj));
 export const decryptJson = <T = Record<string, unknown>>(payload: string): T => JSON.parse(decrypt(payload)) as T;
 
+/** Like decryptJson, but undefined when the value was saved with another ENCRYPTION_KEY (or is damaged). */
+export const tryDecryptJson = <T = Record<string, unknown>>(payload?: string | null): T | undefined => {
+  if (!payload) return undefined;
+  try { return decryptJson<T>(payload); } catch { return undefined; }
+};
+
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('hex');
 export const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
 

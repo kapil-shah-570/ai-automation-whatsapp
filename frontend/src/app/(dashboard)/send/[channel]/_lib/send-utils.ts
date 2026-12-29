@@ -3,8 +3,10 @@ import type { TemplateMessage } from '@/components/whatsapp/template-sender';
 export type Channel = 'whatsapp' | 'email';
 export type SendMode = Channel | 'both';
 
-/** all contacts, a tag, a saved group, people picked one by one, or the people an earlier send reached. */
-export type Who = 'all' | 'tag' | 'segment' | 'pick' | 'campaign';
+/** Inside the chosen files: everyone, only people not sent yet, or only people already sent. */
+export type SentBefore = '' | 'no' | 'yes';
+/** all contacts, Excel files, a tag, a saved group, people picked one by one, or the people an earlier send reached. */
+export type Who = 'all' | 'file' | 'tag' | 'segment' | 'pick' | 'campaign';
 
 /** A WhatsApp message: a template, or text written now (reaches people who wrote in the last 24 hours). */
 export type WaContent = TemplateMessage | { type: 'text'; text: string; format?: 'rich' };

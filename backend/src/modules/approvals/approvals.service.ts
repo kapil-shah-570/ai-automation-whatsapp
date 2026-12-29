@@ -17,7 +17,7 @@ export const registerApprovalHandler = (type: ApprovalType, fn: Handler) => hand
 
 const LINKS: Record<ApprovalType, (id: string) => string> = {
   campaign: (id) => `/campaigns/${id}`,
-  social_post: (id) => `/social?post=${id}`,
+  social_post: (id) => `/social-media?post=${id}`,
   marketing_content: (id) => `/marketing?content=${id}`,
   ai_response: () => `/conversations`,
   workflow: (id) => `/automation/runs/${id}`,

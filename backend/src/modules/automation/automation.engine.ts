@@ -14,6 +14,7 @@ import { AiProviderError } from '../ai/ai.client';
 import { AppError } from '../../common/errors';
 import { logger } from '../../common/logger';
 import { enqueue, getQueue, QUEUES } from '../../queue/queues';
+import { delayJob } from '../../queue/delay-job';
 import { bus, type WfOrigin } from '../../events/bus';
 import { publishRealtime } from '../../events/realtime';
 
@@ -207,7 +208,7 @@ const failRun = async (run: RunDoc, step: Step, message: string) => {
 };
 
 /** Step job: executes steps from job.stepId until the run ends, pauses (wait/approval) or the time budget is used. */
-export const processStep = async (job: Job<StepJob>) => {
+export const processStep = async (job: Job<StepJob>, token?: string) => {
   const { runId, stepId } = job.data;
   const now = new Date();
   // Resume jobs must match the exact paused step (stale resumes are ignored). Other jobs (start, continuation,
@@ -221,6 +222,9 @@ export const processStep = async (job: Job<StepJob>) => {
   if (!claimed) {
     const cur = await WorkflowRunModel.findById(runId).select('status currentStepId lockedUntil').lean();
     if (!cur || cur.status !== statusFilter.status || (job.data.resume && cur.currentStepId !== stepId)) return { skipped: cur?.status ?? 'missing' };
+    // Usually left locked by a server that stopped in the middle. Wait for the lock to end: the normal retries are over
+    // before that, and the run would then stay "running" forever.
+    if (token && cur.lockedUntil) return delayJob(QUEUES.workflows, `wfr-${runId}`, job, token, Math.max(Date.now(), cur.lockedUntil.getTime()) + 1000);
     throw new Error('Run is being processed by another worker; will retry');
   }
   const run = claimed;

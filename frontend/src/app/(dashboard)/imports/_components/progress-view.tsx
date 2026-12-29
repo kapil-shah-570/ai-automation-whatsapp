@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { Badge, Button } from '@/components/ui';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api, downloadFile, errorMessage } from '@/lib/api-client';
@@ -22,7 +23,8 @@ export function ProgressView({ imp }: { imp: CustomerImport }) {
         ))}
       </div>
       {imp.failureReason && <p className="text-sm text-red-600">Failed: {imp.failureReason}</p>}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        {imp.status === 'completed' && <Link href={`/customers?file=${imp._id}`}><Button>See the contacts in this file</Button></Link>}
         {running && imp.status !== 'cancelling' && <Button variant="outline" onClick={() => cancel.mutate(undefined)}>Cancel import</Button>}
         {imp.status === 'completed' && imp.errorCount + imp.skippedCount > 0 && (
           <Button variant="outline" onClick={() => downloadFile(`/imports/${imp._id}/errors.csv`, `import-errors-${imp._id}.csv`).catch((e) => toast.error('Download failed', errorMessage(e)))}>Download error report</Button>

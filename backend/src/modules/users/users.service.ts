@@ -4,6 +4,7 @@ import { OrganizationModel } from '../organizations/organization.model';
 import { BadRequest, Conflict, Forbidden, NotFound } from '../../common/errors';
 import { escapeRegex, pageMeta, parseSort, toSkip } from '../../common/utils/pagination';
 import { randomToken, sha256 } from '../../common/utils/crypto';
+import { escapeHtml } from '../../common/utils/template';
 import { sendSystemEmail } from '../../common/mailer/system-mailer';
 import { env } from '../../config/env';
 import { assignableRoles, type Role } from '../permissions/permissions';
@@ -71,7 +72,7 @@ export const inviteUser = async (actor: AuthContext, email: string, role: Role) 
   });
   const org = await OrganizationModel.findById(actor.orgId).lean();
   const link = `${env.APP_URL}/accept-invitation?token=${token}`;
-  const mail = await sendSystemEmail(email, `You're invited to ${org?.name ?? 'the team'}`, `<p>You have been invited to join <b>${org?.name}</b>.</p><p><a href="${link}">Accept invitation</a> (valid 7 days)</p>`, `Accept invitation: ${link}`);
+  const mail = await sendSystemEmail(email, `You're invited to ${org?.name ?? 'the team'}`, `<p>You have been invited to join <b>${escapeHtml(org?.name ?? 'the team')}</b>.</p><p><a href="${link}">Accept invitation</a> (valid 7 days)</p>`, `Accept invitation: ${link}`);
   return { id: String(inv._id), email, role, expiresAt: inv.expiresAt, emailDelivered: mail.delivered, ...(mail.delivered ? {} : { inviteLink: link }) };
 };
 

@@ -41,7 +41,17 @@ const campaignOwners = async (ids: unknown[]) => {
  * Rebuilds the daily usage records of [from, to] (local days, inclusive) from the messages themselves.
  * Idempotent: records keep their ids, counts are replaced, records for combinations that no longer exist are removed.
  */
-export const rollupUsage = async (orgId: string, from: string, to: string) => {
+export const rollupUsage = (orgId: string, from: string, to: string) => {
+  // One at a time per organization: two at once could each remove the records the other just wrote.
+  const run = (rollups.get(orgId) ?? Promise.resolve()).then(() => rollup(orgId, from, to));
+  const settled = run.then(() => undefined, () => undefined);
+  rollups.set(orgId, settled);
+  void settled.then(() => { if (rollups.get(orgId) === settled) rollups.delete(orgId); });
+  return run;
+};
+const rollups = new Map<string, Promise<void>>();
+
+const rollup = async (orgId: string, from: string, to: string) => {
   const tz = await orgTimezone(orgId);
   const org = new Types.ObjectId(orgId);
   const rows: { _id: { d: string; ch: string; u?: Types.ObjectId; c?: Types.ObjectId; s: string; st: string }; n: number }[] = await MessageModel.aggregate([
@@ -107,7 +117,7 @@ export const rollupRecentUsage = async () => {
 };
 
 /** Before reading: today and yesterday are always fresh; a never-backfilled organization gets its history built in the background. */
-const ensureFresh = async (orgId: string, from: string, to: string) => {
+export const ensureFresh = async (orgId: string, from: string, to: string) => {
   const tz = await orgTimezone(orgId);
   const today = dayIn(new Date(), tz);
   const state = await UsageStateModel.findOne({ organizationId: orgId }).lean();
@@ -123,7 +133,7 @@ const ensureFresh = async (orgId: string, from: string, to: string) => {
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const checkRange = (from: string, to: string) => {
+export const checkRange = (from: string, to: string) => {
   if (!DATE.test(from) || !DATE.test(to) || from > to) throw BadRequest('Choose a valid date range');
   if (daysBetween(from, to) > 3660) throw BadRequest('The range can be at most 10 years');
 };

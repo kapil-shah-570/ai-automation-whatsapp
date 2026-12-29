@@ -8,12 +8,14 @@ import { startWorkers, stopWorkers } from './queue/workers';
 import { closeSmtpPools } from './modules/email/providers/smtp';
 import { closeQueues } from './queue/queues';
 import { closeBullConnections } from './queue/connection';
+import { checkEncryptionKey } from './modules/integrations/key-guard';
 import { ensureEnvAdmin } from './modules/auth/env-admin';
 import { moveToNoBulkApproval } from './modules/approvals/approvals.service';
 
 const main = async () => {
   await connectMongo();
   await redis().ping();
+  await checkEncryptionKey();
   await ensureEnvAdmin().catch((err) => logger.error({ err }, 'Could not set up the admin account from .env'));
   await moveToNoBulkApproval().then((n) => n && logger.info({ organizations: n }, 'Bulk WhatsApp and email no longer need approval')).catch((err) => logger.error({ err }, 'Could not update approval settings'));
   await registerAllJobs({ schedulers: env.RUN_WORKERS_IN_API });

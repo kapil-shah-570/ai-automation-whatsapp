@@ -5,6 +5,7 @@ import { registerAllJobs } from './jobs';
 import { startWorkers, stopWorkers } from './queue/workers';
 import { closeQueues } from './queue/queues';
 import { closeBullConnections } from './queue/connection';
+import { checkEncryptionKey } from './modules/integrations/key-guard';
 import type { QueueName } from './queue/queues';
 import { closeSmtpPools } from './modules/email/providers/smtp';
 
@@ -12,6 +13,7 @@ import { closeSmtpPools } from './modules/email/providers/smtp';
 const main = async () => {
   await connectMongo();
   await redis().ping();
+  await checkEncryptionKey();
   await registerAllJobs({ schedulers: true });
   const only = process.env.WORKER_QUEUES?.split(',').map((s) => s.trim()) as QueueName[] | undefined;
   startWorkers(only);

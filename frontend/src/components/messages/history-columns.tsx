@@ -42,6 +42,7 @@ export const historyColumns: Column<HistoryMessage>[] = [
     cell: (m) => (
       <span>
         <MessageStatusPill status={m.status} />
+        {m.waitsUntil && <span className="mt-1 block text-xs text-muted">Goes out {formatDateTime(m.waitsUntil)} (sending limit)</span>}
         {m.error?.message && <span className="mt-1 block max-w-xs text-xs text-red-700 dark:text-red-400">{m.error.message}</span>}
       </span>
     ),

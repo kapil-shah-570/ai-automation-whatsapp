@@ -7,6 +7,8 @@ const userSchema = new Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     fullName: { type: String, required: true, trim: true, maxlength: 120 },
     passwordHash: { type: String, select: false },
+    /** When the password was last set or changed (missing on accounts older than this field). */
+    passwordChangedAt: Date,
     /** Google account linked to this person (Google's permanent id, not the email). */
     googleId: String,
     /** How the account was made. Missing on accounts older than this field. */

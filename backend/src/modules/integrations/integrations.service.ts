@@ -1,6 +1,7 @@
 import { IntegrationLogModel, IntegrationModel, type Provider } from './integration.model';
 import { getProviderDef, allProviderDefs, deriveAccountKey } from './provider-registry';
-import { decryptJson, encryptJson, maskSecret } from '../../common/utils/crypto';
+import { encryptJson, maskSecret, tryDecryptJson } from '../../common/utils/crypto';
+import { assertSameKey, DIFFERENT_KEY, hasDifferentKey } from './key-guard';
 import { BadRequest, IntegrationNotConfigured, NotFound } from '../../common/errors';
 import { logger } from '../../common/logger';
 import { pageMeta, toSkip } from '../../common/utils/pagination';
@@ -20,6 +21,8 @@ export const logIntegration = async (organizationId: string, provider: string, a
   try { await IntegrationLogModel.create({ organizationId, provider, action, success, message: message?.slice(0, 1000), metadata }); } catch (err) { logger.error({ err }, 'integration log failed'); }
 };
 
+const unreadable = (label: string) => (hasDifferentKey() ? `${label} cannot be used here. ${DIFFERENT_KEY}` : `The saved password or key for ${label} cannot be read, because it was saved with a different ENCRYPTION_KEY. Open Connections and enter it again.`);
+
 /** Loads and decrypts credentials. Throws INTEGRATION_NOT_CONFIGURED when missing/disconnected. */
 export const getIntegration = async <C = Record<string, any>, K = Record<string, any>>(orgId: string, provider: Provider, accountKey = 'default', opts: { allowError?: boolean } = {}): Promise<ResolvedIntegration<C, K>> => { // eslint-disable-line @typescript-eslint/no-explicit-any
   const doc = await IntegrationModel.findOne({ organizationId: orgId, provider, accountKey }).select('+credentials').lean();
@@ -30,9 +33,11 @@ export const getIntegration = async <C = Record<string, any>, K = Record<string,
       : undefined;
     throw IntegrationNotConfigured(label, { provider, requirements: getProviderDef(provider)?.requirements }, stopped);
   }
+  const credentials = tryDecryptJson<C>(doc.credentials);
+  if (!credentials) throw IntegrationNotConfigured(getProviderDef(provider)?.label ?? provider, { provider, reason: 'unreadable_credentials' }, unreadable(getProviderDef(provider)?.label ?? provider));
   return {
     id: String(doc._id), organizationId: orgId, provider, accountKey: doc.accountKey, status: doc.status,
-    credentials: decryptJson<C>(doc.credentials), config: (doc.config ?? {}) as K,
+    credentials, config: (doc.config ?? {}) as K,
   };
 };
 
@@ -53,9 +58,8 @@ const toPublic = (doc: Record<string, any>, creds?: Record<string, unknown>) => 
 export const listIntegrations = async (orgId: string) => {
   const docs = await IntegrationModel.find({ organizationId: orgId }).select('+credentials').lean();
   return docs.map((d) => {
-    let creds: Record<string, unknown> | undefined;
-    try { creds = d.credentials ? decryptJson(d.credentials) : undefined; } catch { creds = undefined; }
-    return toPublic(d, creds);
+    const creds = tryDecryptJson(d.credentials);
+    return toPublic(d.credentials && !creds ? { ...d, status: 'error', lastError: unreadable(d.label ?? getProviderDef(d.provider as Provider)?.label ?? d.provider) } : d, creds);
   });
 };
 
@@ -76,10 +80,12 @@ const tokenExpiry = (result: { details?: Record<string, unknown> }, config: Reco
 export const upsertIntegration = async (orgId: string, actorId: string, provider: Provider, input: { accountKey?: string; label?: string; credentials?: Record<string, unknown>; config?: Record<string, unknown> }) => {
   const def = getProviderDef(provider);
   if (!def) throw BadRequest(`Unknown provider ${provider}`);
+  await assertSameKey();
   const derived = def.multiAccount && def.accountKeyFrom ? deriveAccountKey(input.config?.[def.accountKeyFrom] ?? input.credentials?.[def.accountKeyFrom]) : undefined;
   const accountKey = input.accountKey ?? derived ?? 'default';
   const existing = await IntegrationModel.findOne({ organizationId: orgId, provider, accountKey }).select('+credentials');
-  const prevCreds = existing?.credentials ? decryptJson<Record<string, unknown>>(existing.credentials) : {};
+  // Unreadable old values must not stop the person from entering new ones.
+  const prevCreds = tryDecryptJson(existing?.credentials) ?? {};
   const mergedCreds = { ...prevCreds, ...Object.fromEntries(Object.entries(input.credentials ?? {}).filter(([, v]) => v !== '' && v !== undefined && v !== null)) };
   const credsR = def.credentialsSchema.safeParse(mergedCreds);
   // null = the person emptied this field: drop the stored value.
@@ -137,7 +143,9 @@ export const testIntegration = async (orgId: string, provider: Provider, account
 export const updateIntegrationCredentials = async (orgId: string, provider: Provider, accountKey: string, patch: Record<string, unknown>) => {
   const doc = await IntegrationModel.findOne({ organizationId: orgId, provider, accountKey }).select('+credentials');
   if (!doc?.credentials) return false;
-  const merged = { ...decryptJson<Record<string, unknown>>(doc.credentials), ...patch };
+  // Never replace what another server saved with its own key.
+  if (hasDifferentKey()) return false;
+  const merged = { ...tryDecryptJson(doc.credentials), ...patch };
   await IntegrationModel.updateOne({ _id: doc._id }, { credentials: encryptJson(merged) });
   return true;
 };

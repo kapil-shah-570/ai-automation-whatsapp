@@ -68,7 +68,7 @@ emailRouter.get('/mailboxes', authorize('conversations:read'), h(async (req, res
   ]);
   ok(res, boxes.map((b) => {
     const st = states.find((x) => x.accountKey === b.accountKey);
-    return { address: b.accountKey, status: b.status, lastCheckedAt: st?.lastPolledAt ?? null, error: st?.lastError || b.lastError || null, received: st?.received ?? 0, skipped: st?.ignored ?? 0, skippedBy: st?.skippedBy ?? {} };
+    return { address: b.accountKey, status: b.status, lastCheckedAt: st?.lastPolledAt ?? null, error: st?.lastError || b.lastError || null, received: st?.received ?? 0, returned: st?.returned ?? 0, skipped: st?.ignored ?? 0, skippedBy: st?.skippedBy ?? {} };
   }));
 }));
 emailRouter.get('/templates', authorize('campaigns:read'), validate({ query: paginationSchema.extend({ category: z.enum(['marketing', 'transactional', 'follow_up']).optional() }) }), h(async (req, res) => {

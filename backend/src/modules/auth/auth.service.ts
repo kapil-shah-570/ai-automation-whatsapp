@@ -9,6 +9,7 @@ import { RefreshTokenModel } from './refresh-token.model';
 import { signAccessToken } from '../../middleware/auth';
 import { randomToken, sha256, timingSafeEqualStr } from '../../common/utils/crypto';
 import { AppError, BadRequest, Conflict, Forbidden, Unauthorized } from '../../common/errors';
+import { escapeHtml } from '../../common/utils/template';
 import { sendSystemEmail } from '../../common/mailer/system-mailer';
 import { recordAudit } from '../audit-logs/audit-logs.service';
 import { ROLE_PERMISSIONS, type Role } from '../permissions/permissions';
@@ -40,7 +41,7 @@ const sendVerification = async (user: { _id: unknown; email: string; fullName: s
   const token = randomToken();
   await UserModel.updateOne({ _id: user._id }, { emailVerifyTokenHash: sha256(token) });
   const link = `${env.APP_URL}/verify-email?token=${token}`;
-  await sendSystemEmail(user.email, 'Verify your email', `<p>Hi ${user.fullName},</p><p>Please verify your email: <a href="${link}">${link}</a></p>`, `Verify your email: ${link}`);
+  await sendSystemEmail(user.email, 'Verify your email', `<p>Hi ${escapeHtml(user.fullName)},</p><p>Please verify your email: <a href="${link}">${link}</a></p>`, `Verify your email: ${link}`);
 };
 
 type NewAccount = { signupMethod: 'email' | 'google' | 'setup'; googleId?: string; organizationName: string; fullName: string; email: string; passwordHash?: string; phone?: string; timezone?: string; emailVerified?: boolean };
@@ -261,6 +262,8 @@ export const refresh = async (token: string | undefined, client: ClientInfo, idl
   if (endsAt <= now.getTime()) throw Unauthorized('Refresh token expired');
   const user = await UserModel.findById(record.userId);
   if (!user || user.status !== 'active') throw Unauthorized('Account is not active');
+  // Signed out everywhere or password changed: a token replaced seconds before that must not open a new session.
+  if (user.sessionsRevokedAt && record.createdAt < user.sessionsRevokedAt) throw Unauthorized('Session was signed out');
   const tokens = await issueTokens(user, client, record.family, new Date(Math.max(endsAt, now.getTime() - idleMs + IDLE_LIMIT_MS)));
   if (record.replacedByHash === 'pending') await RefreshTokenModel.updateOne({ _id: record._id }, { $set: { replacedByHash: sha256(tokens.refreshToken) } });
   return { user: publicUser(user.toObject()), ...tokens };
@@ -290,18 +293,24 @@ export const forgotPassword = async (email: string, client: ClientInfo) => {
   // No actor: anyone can ask for a reset of any address.
   void recordAudit({ orgId: String(user.organizationId), actorEmail: user.email, action: 'auth.password_reset_requested', resourceType: 'user', resourceId: String(user._id), ip: client.ip });
   const link = `${env.APP_URL}/reset-password?token=${token}`;
-  await sendSystemEmail(user.email, 'Reset your password', `<p>Reset your password (valid 1 hour): <a href="${link}">${link}</a></p>`, `Reset your password: ${link}`);
+  return sendSystemEmail(user.email, 'Reset your password', `<p>Reset your password (valid 1 hour): <a href="${link}">${link}</a></p>`, `Reset your password: ${link}`);
+};
+
+/** Saves a new password and ends every session. Unused reset links stop working. */
+export const setPassword = async (user: InstanceType<typeof UserModel>, password: string, revokedAt = revokedNow()) => {
+  user.passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  user.passwordChangedAt = new Date();
+  user.passwordResetTokenHash = undefined;
+  user.passwordResetExpires = undefined;
+  user.sessionsRevokedAt = revokedAt; // access tokens already handed out stop working too, not only refresh tokens
+  await user.save();
+  await logoutAll(String(user._id));
 };
 
 export const resetPassword = async (token: string, password: string) => {
   const user = await UserModel.findOne({ passwordResetTokenHash: sha256(token), passwordResetExpires: { $gt: new Date() } });
   if (!user) throw BadRequest('Reset link is invalid or has expired');
-  user.passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  user.passwordResetTokenHash = undefined;
-  user.passwordResetExpires = undefined;
-  user.sessionsRevokedAt = revokedNow(); // access tokens already handed out stop working too, not only refresh tokens
-  await user.save();
-  await logoutAll(String(user._id));
+  await setPassword(user, password);
   await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.password_reset', resourceType: 'user', resourceId: String(user._id) });
 };
 
@@ -319,10 +328,7 @@ export const changePassword = async (userId: string, current: string, next: stri
   const user = await UserModel.findById(userId).select('+passwordHash');
   if (user && !user.passwordHash) throw BadRequest('You sign in with Google and have no password yet. Sign out and use "Forgot password?" to set one.');
   if (!user || !(await bcrypt.compare(current, user.passwordHash ?? ''))) throw BadRequest('Current password is incorrect');
-  user.passwordHash = await bcrypt.hash(next, BCRYPT_ROUNDS);
-  user.sessionsRevokedAt = revokedNow();
-  await user.save();
-  await logoutAll(userId);
+  await setPassword(user, next);
 };
 
 export const acceptInvitation = async (input: { token: string; fullName: string; password: string }, client: ClientInfo) => {

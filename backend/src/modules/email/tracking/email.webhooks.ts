@@ -15,7 +15,9 @@ import { bus } from '../../../events/bus';
 import { publishRealtime } from '../../../events/realtime';
 import { redis } from '../../../database/redis';
 
-export type EmailEventKind = 'sent' | 'delivered' | 'opened' | 'clicked' | 'bounced' | 'soft_bounced' | 'complained' | 'delayed';
+export type EmailEventKind = 'sent' | 'delivered' | 'opened' | 'clicked' | 'bounced' | 'soft_bounced' | 'complained' | 'delayed'
+  /** Came back for good, but the address may be fine (refused as spam, mailbox full): failed, not added to the "never send" list. */
+  | 'returned';
 export interface NormalizedEmailEvent { providerMessageId: string; kind: EmailEventKind; email?: string; at: string; detail?: string }
 
 // ---------- Resend (Svix signatures) ----------
@@ -112,10 +114,10 @@ export const processEmailWebhook = async (data: { organizationId: string; provid
         msg.set('interactive.complained', true); // counted by the campaign spam-rate guard
         msg.markModified('interactive');
       }
-      if (ev.kind === 'bounced' && msg.status !== 'failed') {
-        msg.set({ status: 'failed', failedAt: at, error: { code: 'BOUNCED', message: ev.detail ?? 'Hard bounce' } });
-        msg.statusHistory.push({ status: 'failed', at });
-      }
+    }
+    if ((ev.kind === 'bounced' || ev.kind === 'returned') && msg.status !== 'failed') {
+      msg.set({ status: 'failed', failedAt: at, error: { code: ev.kind === 'bounced' ? 'BOUNCED' : 'RETURNED', message: ev.detail ?? 'Hard bounce' } });
+      msg.statusHistory.push({ status: 'failed', at });
     }
     if (newStatus && (RANK[newStatus] ?? -1) > (RANK[msg.status] ?? -1) && msg.status !== 'failed') {
       msg.status = newStatus as never;
@@ -130,10 +132,10 @@ export const processEmailWebhook = async (data: { organizationId: string; provid
       }
     }
     await msg.save();
-    if (['clicked', 'bounced', 'complained', 'opened'].includes(ev.kind)) {
+    if (['clicked', 'bounced', 'returned', 'complained', 'opened'].includes(ev.kind)) {
       await logActivity({ organizationId: orgId, customerId, type: 'email_event', title: `Email ${ev.kind}${ev.kind === 'opened' ? ' (estimated)' : ''}: ${msg.subject ?? ''}`, body: ev.detail, refType: 'message', refId: String(msg._id) });
     }
-    bus.emit('email.event', { organizationId: orgId, customerId, messageId: String(msg._id), event: ev.kind });
+    bus.emit('email.event', { organizationId: orgId, customerId, messageId: String(msg._id), event: ev.kind === 'returned' ? 'soft_bounced' : ev.kind });
     await publishRealtime(orgId, 'message.status', { messageId: String(msg._id), status: msg.status });
     applied++;
   }

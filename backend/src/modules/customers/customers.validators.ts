@@ -41,6 +41,8 @@ export const listCustomersQuery = paginationSchema.extend({
   consentEmail: z.enum(CONSENT_STATUSES).optional(),
   archived: z.enum(['true', 'false', 'all']).default('false'),
   segmentId: objectId.optional(),
+  /** Only contacts of one imported file; 'none' = contacts that came from no file. */
+  importId: objectId.or(z.literal('none')).optional(),
   createdFrom: z.coerce.date().optional(),
   createdTo: z.coerce.date().optional(),
 });

@@ -5,10 +5,10 @@ import { useQuery } from '@tanstack/react-query';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button, NotConfiguredBanner, PageLoader, Tabs } from '@/components/ui';
 import { RequirePermission } from '@/components/layout/require-permission';
+import { MessageLog } from '@/components/messages';
 import { api } from '@/lib/api-client';
 import { usePermission } from '@/lib/permissions';
 import { AnalyticsTab } from './_components/analytics-tab';
-import { MessagesTab } from './_components/messages-tab';
 import { SetupTab } from './_components/setup-tab';
 import { TemplatesTab } from './_components/templates-tab';
 import type { WaStatus } from './_lib/utils';
@@ -23,7 +23,7 @@ export default function WhatsAppPage() {
   // Non-admins cannot read the connection status; the server explains if WhatsApp is not connected.
   const connected = admin ? !!status.data?.connected : true;
   const tabs = admin
-    ? [{ key: 'setup', label: 'Setup' }, { key: 'templates', label: 'Templates' }, { key: 'messages', label: 'Message log' }, { key: 'analytics', label: 'Analytics' }]
+    ? [{ key: 'setup', label: 'Setup' }, { key: 'templates', label: 'Templates' }, { key: 'messages', label: 'Sent and pending' }, { key: 'analytics', label: 'Analytics' }]
     : [{ key: 'templates', label: 'Templates' }];
   return (
     <RequirePermission permission="campaigns:write">
@@ -36,7 +36,7 @@ export default function WhatsAppPage() {
       <Tabs items={tabs} value={tab} onChange={setTab} className="mb-6" />
       {tab === 'setup' && admin && status.data && <SetupTab s={status.data} />}
       {tab === 'templates' && <TemplatesTab connected={connected} />}
-      {tab === 'messages' && admin && <MessagesTab />}
+      {tab === 'messages' && admin && <MessageLog channel="whatsapp" />}
       {tab === 'analytics' && admin && <AnalyticsTab />}
     </RequirePermission>
   );
