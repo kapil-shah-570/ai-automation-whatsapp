@@ -66,7 +66,7 @@ export function UsersView() {
             {roles.data?.roles.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
           </Select>
           <Select aria-label="Status" className="w-36" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value || undefined })}>
-            <option value="">Any status</option><option value="active">Active</option><option value="disabled">Disabled</option>
+            <option value="">Any status</option><option value="active">Active</option><option value="disabled">Disabled</option><option value="pending">Waiting for approval</option><option value="rejected">Rejected</option>
           </Select>
           <Select aria-label="Order" className="ml-auto w-48" value={String(list.params.sort)} onChange={(e) => list.set({ sort: e.target.value })}>
             <option value="last_seen">Last seen first</option><option value="newest">Newest account first</option><option value="name">Name A–Z</option>

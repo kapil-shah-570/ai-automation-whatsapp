@@ -89,6 +89,8 @@ Hi {{customer.fullName|there}},
     expect(html).toMatch(/<h2 style="[^"]+">Why you&#39;ll love it<\/h2>/);
     expect(html).toContain('<hr style=');
     expect(html).toContain('<img src="https://hotel.test/room.jpg" alt="Lake view room"');
+    // Long links break onto the next line instead of pushing the email off a phone's screen.
+    expect(html).toContain('word-break:break-word');
     expect(html).toMatch(/<table role="presentation"[^>]*><tr><td style="border-radius:6px;background:#1a5fd0"><a href="https:\/\/hotel.test\/book"[^>]*>Book now<\/a>/);
     expect(html).toContain('{{customer.fullName|there}}');
   });

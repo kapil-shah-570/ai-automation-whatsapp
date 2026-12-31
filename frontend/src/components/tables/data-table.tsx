@@ -44,7 +44,7 @@ export function DataTable<T>({ columns, rows, rowKey, loading, error, onRetry, m
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
   return (
     <div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-default bg-surface-2/60 text-xs tracking-wide text-muted uppercase">
             <tr>

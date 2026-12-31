@@ -24,7 +24,7 @@ export function ActivityView() {
         {userId ? <ActivityFeed userId={userId} /> : (
           <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted">
             <Users className="h-5 w-5" />
-            Choose a person above. For security events across the whole company, open the <a href={mainAppUrl('/audit-logs')} className="text-brand-600 hover:underline">audit log</a>.
+            Choose a person above. For security events across the whole company, open the <a href={mainAppUrl('/audit-logs')} className="text-brand-600 hover:underline">audit logs</a>.
           </div>
         )}
       </div>

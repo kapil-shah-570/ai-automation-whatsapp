@@ -1,12 +1,12 @@
 'use client';
-import { useForm } from 'react-hook-form';
-import { Button, Card, CardBody, CardHeader, Field, Input, Textarea, PageLoader } from '@/components/ui';
+import { Controller, useForm } from 'react-hook-form';
+import { Button, Card, CardBody, CardHeader, ColorField, Field, Input, Textarea, PageLoader } from '@/components/ui';
 import { useOrg, useSaveOrg } from '../_lib/utils';
 
 export function BrandTab() {
   const org = useOrg();
   const save = useSaveOrg();
-  const { register, handleSubmit } = useForm({ values: org.data?.settings.brand });
+  const { register, handleSubmit, control } = useForm({ values: org.data?.settings.brand });
   if (!org.data) return <PageLoader />;
   return (
     <Card className="max-w-3xl">
@@ -20,7 +20,7 @@ export function BrandTab() {
           <Field label="Website"><Input {...register('website')} /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Logo link" hint="An https:// link to your logo (PNG or JPG). Shown at the top of designed emails."><Input placeholder="https://…/logo.png" {...register('logoUrl')} /></Field>
-            <Field label="Brand colour" hint="A colour code like #1a5fd0, used for email buttons, links and banners."><Input placeholder="#1a5fd0" {...register('color')} /></Field>
+            <Controller name="color" control={control} render={({ field }) => <ColorField label="Brand colour" hint="Used for email buttons, links and banners. Each email can also have its own colours." value={field.value ?? ''} fallback="#1a5fd0" onChange={field.onChange} />} />
           </div>
           <Field label="Competitor information (supplied by you)"><Textarea rows={3} {...register('competitors')} /></Field>
           <Button type="submit" loading={save.isPending}>Save</Button>

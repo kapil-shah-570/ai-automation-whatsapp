@@ -23,7 +23,7 @@ export function AnalyticsTab() {
       <Card><CardHeader title="Last 30 days" description={q.data.note} /><CardBody className="h-72">
         <ResponsiveContainer width="100%" height="100%"><BarChart data={days}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="day" fontSize={12} /><YAxis fontSize={12} allowDecimals={false} /><Tooltip /><Legend /><Bar dataKey="Outbound" fill="#337dfc" radius={[3, 3, 0, 0]} /><Bar dataKey="Inbound" fill="#8b5cf6" radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer>
       </CardBody></Card>
-      {!!q.data.topErrors.length && <Card><CardHeader title="Top failure reasons" /><ul className="divide-y divide-[var(--border)] text-sm">{q.data.topErrors.map((e, i) => <li key={i} className="flex justify-between px-5 py-2"><span>{e._id.message ?? 'Unknown'} <span className="text-xs text-muted">({e._id.code})</span></span><b>{e.count}</b></li>)}</ul></Card>}
+      {!!q.data.topErrors.length && <Card><CardHeader title="Top failure reasons" /><ul className="divide-y divide-[var(--border)] text-sm">{q.data.topErrors.map((e, i) => <li key={i} className="flex justify-between gap-3 px-5 py-2"><span className="min-w-0 break-words">{e._id.message ?? 'Unknown'} <span className="text-xs text-muted">({e._id.code})</span></span><b>{e.count}</b></li>)}</ul></Card>}
     </div>
   );
 }

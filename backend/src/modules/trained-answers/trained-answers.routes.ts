@@ -6,7 +6,12 @@ import { asyncHandler as h } from '../../common/utils/async-handler';
 import { ok, created } from '../../common/responses';
 import { paginationSchema } from '../../common/utils/pagination';
 import { audit } from '../audit-logs/audit-logs.service';
+import { BadRequest } from '../../common/errors';
+import { safeUnlink, uploader } from '../../storage/local-storage';
+import { sniffFileKind } from '../customer-import/import.parser';
+import { extractText, fetchUrlText, sniffKbFile } from '../knowledge-base/extract';
 import * as svc from './trained-answers.service';
+import { answersXlsx, findAnswers, readTables } from './read-source';
 
 const oid = z.string().regex(/^[a-f0-9]{24}$/);
 const idParam = z.object({ id: oid });
@@ -22,6 +27,7 @@ const base = {
   enabled: z.boolean().optional(),
 };
 const qaBody = z.object(base);
+const upload = uploader('training', ['xlsx', 'csv', 'pdf', 'docx', 'txt', 'md', 'html', 'htm'], 10);
 const boolish = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean().optional());
 
 /** Questions customers ask and the answers the auto-reply gives. Everything here belongs to the caller's business account. */
@@ -34,8 +40,38 @@ trainedAnswersRouter.get('/', authorize('ai:use'), validate({ query: paginationS
 }));
 trainedAnswersRouter.get('/state', authorize('ai:use'), h(async (req, res) => ok(res, await svc.trainingState(req.auth!.orgId))));
 
-trainedAnswersRouter.post('/', authorize('knowledge:manage'), validate({ body: qaBody }), h(async (req, res) => {
-  const t = await svc.createTrained(req.auth!.orgId, req.auth!.userId, req.body);
+trainedAnswersRouter.get('/export', authorize('ai:use'), validate({ query: z.object({ template: boolish }) }), h(async (req, res) => {
+  const buf = await answersXlsx(req.auth!.orgId, !!(req.vquery as { template?: boolean }).template);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="trained-answers.xlsx"');
+  res.send(buf);
+}));
+
+/** Reads a file and shows what is in it: rows of a spreadsheet, or questions found in a document. Saves nothing; the file is deleted. */
+trainedAnswersRouter.post('/read/file', authorize('knowledge:manage'), upload.single('file'), h(async (req, res) => {
+  const file = req.file;
+  if (!file) throw BadRequest('No file uploaded');
+  try {
+    if (/\.(xlsx|csv)$/i.test(file.originalname)) {
+      const kind = await sniffFileKind(file.path, file.originalname);
+      if (!kind) throw BadRequest('This is not a valid Excel or CSV file. Open it in Excel, save it as .xlsx and try again.');
+      ok(res, { type: 'table', ...(await readTables(file.path, kind)) });
+      return;
+    }
+    const kind = await sniffKbFile(file.path, file.originalname);
+    if (!kind) throw BadRequest('The file could not be read, or its content does not match its name');
+    const text = await extractText(kind, file.path).catch(() => { throw BadRequest('The text in this file could not be read'); });
+    ok(res, { type: 'answers', ...(await findAnswers(req.auth!.orgId, text)) });
+  } finally { await safeUnlink(file.path); }
+}));
+trainedAnswersRouter.post('/read/text', authorize('knowledge:manage'), validate({ body: z.union([z.object({ text: z.string().trim().min(20, 'Paste a little more text').max(200_000) }), z.object({ url: z.string().url().max(2000) })]) }), h(async (req, res) => {
+  const text = 'url' in req.body ? (await fetchUrlText(req.body.url)).text : req.body.text;
+  ok(res, { type: 'answers', ...(await findAnswers(req.auth!.orgId, text)) });
+}));
+
+trainedAnswersRouter.post('/', authorize('knowledge:manage'), validate({ body: qaBody.extend({ source: z.enum(['manual', 'conversation']).default('manual') }) }), h(async (req, res) => {
+  const { source, ...input } = req.body;
+  const t = await svc.createTrained(req.auth!.orgId, req.auth!.userId, input, source);
   await audit(req, 'trained_answer.created', 'trained_answer', String(t!._id));
   created(res, t);
 }));

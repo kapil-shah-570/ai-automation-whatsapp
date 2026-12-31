@@ -13,6 +13,8 @@ export interface EmailDraft {
   source: string;
   design: EmailDesign;
   banner: { title: string; subtitle: string; imageUrl: string };
+  /** Own colours of a branded design; empty = the brand colour from Settings. */
+  colors: { main: string; text: string; background: string };
   /** Inbox preview line shown after the subject. */
   preheader: string;
   html: string;
@@ -21,20 +23,21 @@ export interface EmailDraft {
 export const DEFAULT_EMAIL_TEXT = 'Hi {{customer.firstName|there}},\n\n';
 
 export const emptyEmail = (over: Partial<EmailDraft> = {}): EmailDraft => ({
-  subject: '', mode: 'write', source: DEFAULT_EMAIL_TEXT, design: 'letter', banner: { title: '', subtitle: '', imageUrl: '' }, preheader: '', html: '', ...over,
+  subject: '', mode: 'write', source: DEFAULT_EMAIL_TEXT, design: 'letter', banner: { title: '', subtitle: '', imageUrl: '' }, colors: { main: '', text: '', background: '' }, preheader: '', html: '', ...over,
 });
 
 /** A saved template (or design) as a draft: editor templates open in the editor, HTML-only ones as HTML. */
-export const draftFrom = (t: { subject: string; html: string; source?: string; design?: EmailDesign; banner?: { title?: string; subtitle?: string; imageUrl?: string }; preheader?: string }): EmailDraft =>
+export const draftFrom = (t: { subject: string; html: string; source?: string; design?: EmailDesign; banner?: { title?: string; subtitle?: string; imageUrl?: string }; colors?: { main?: string; text?: string; background?: string }; preheader?: string }): EmailDraft =>
   emptyEmail({
     subject: t.subject, html: t.html, mode: t.source?.trim() ? 'write' : 'html', source: t.source ?? '', design: t.design ?? 'letter',
-    banner: { title: t.banner?.title ?? '', subtitle: t.banner?.subtitle ?? '', imageUrl: t.banner?.imageUrl ?? '' }, preheader: t.preheader ?? '',
+    banner: { title: t.banner?.title ?? '', subtitle: t.banner?.subtitle ?? '', imageUrl: t.banner?.imageUrl ?? '' },
+    colors: { main: t.colors?.main ?? '', text: t.colors?.text ?? '', background: t.colors?.background ?? '' }, preheader: t.preheader ?? '',
   });
 
 /** What the server needs to make and send the email. Written emails are made into HTML on the server. */
 export const emailContent = (d: EmailDraft) =>
   d.mode === 'write'
-    ? { subject: d.subject.trim(), source: d.source, design: d.design, preheader: d.preheader.trim(), banner: d.design === 'branded' && d.banner.title.trim() ? { title: d.banner.title.trim(), subtitle: d.banner.subtitle.trim(), imageUrl: d.banner.imageUrl.trim() } : undefined }
+    ? { subject: d.subject.trim(), source: d.source, design: d.design, ...(d.design === 'branded' ? { colors: d.colors } : {}), preheader: d.preheader.trim(), banner: d.design === 'branded' && d.banner.title.trim() ? { title: d.banner.title.trim(), subtitle: d.banner.subtitle.trim(), imageUrl: d.banner.imageUrl.trim() } : undefined }
     : { subject: d.subject.trim(), html: d.html, source: '' };
 
 export const emailHasBody = (d: EmailDraft) =>

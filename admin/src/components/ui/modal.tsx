@@ -24,16 +24,16 @@ export const Modal = ({ open, onClose, title, description, children, footer, siz
       className={cn('m-auto w-[calc(100%-2rem)] rounded-xl border border-default bg-surface p-0 text-default shadow-xl backdrop:bg-black/50', widths[size])}
     >
       {open && (
-        <div className="flex max-h-[85vh] flex-col">
+        <div className="flex max-h-[85dvh] flex-col">
           <div className="flex items-start justify-between gap-4 border-b border-default px-5 py-4">
-            <div>
+            <div className="min-w-0">
               <h2 id="modal-title" className="text-lg font-semibold">{title}</h2>
               {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
             </div>
             <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close dialog"><X className="h-4 w-4" /></Button>
           </div>
           <div className="overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex justify-end gap-2 border-t border-default px-5 py-3">{footer}</div>}
+          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-default px-5 py-3">{footer}</div>}
         </div>
       )}
     </dialog>

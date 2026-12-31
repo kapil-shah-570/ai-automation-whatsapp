@@ -4,7 +4,7 @@ import { buildCustomerFilter } from './customer-filter';
 import { resolveSegmentRules } from './customers.service';
 import type { ListCustomersQuery } from './customers.validators';
 
-const COLUMNS = ['fullName', 'phone', 'email', 'companyName', 'country', 'category', 'tags', 'source', 'leadStatus', 'consent.whatsapp.status', 'consent.email.status', 'preferredLanguage', 'createdAt', 'lastActivityAt'];
+const COLUMNS = ['fullName', 'phone', 'email', 'emailCheck.status', 'emailCheck.reason', 'companyName', 'country', 'category', 'tags', 'source', 'leadStatus', 'consent.whatsapp.status', 'consent.email.status', 'preferredLanguage', 'createdAt', 'lastActivityAt'];
 
 /** RFC 4180 escaping + formula-injection protection for spreadsheet apps. */
 export const csvCell = (v: unknown) => {

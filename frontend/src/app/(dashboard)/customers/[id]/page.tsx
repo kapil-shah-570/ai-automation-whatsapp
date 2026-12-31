@@ -14,6 +14,7 @@ import { usePermission } from '@/lib/permissions';
 import { formatDate, formatDateTime, timeAgo } from '@/lib/utils';
 import { toast } from '@/stores/toast-store';
 import type { ConsentStatus, Customer } from '@/types/api';
+import { ContactEmailCheck } from '@/components/email/health';
 import { Timeline } from './_components/timeline';
 
 export default function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -55,7 +56,8 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             <CardHeader title="Profile" actions={<StatusBadge status={c.leadStatus} />} />
             <CardBody className="space-y-3 text-sm">
               {c.phone && <p className="flex items-center gap-2"><Phone className="h-4 w-4 text-muted" />{c.phone}</p>}
-              {c.email && <p className="flex items-center gap-2"><Mail className="h-4 w-4 text-muted" />{c.email}</p>}
+              {c.email && <p className="flex items-center gap-2"><Mail className="h-4 w-4 shrink-0 text-muted" /><span className="min-w-0 break-all">{c.email}</span></p>}
+              {c.email && <ContactEmailCheck customer={c} canWrite={can('customers:write')} />}
               <dl className="grid grid-cols-3 gap-x-2 gap-y-2">
                 {([['Owner', c.assignedTo?.fullName], ['Category', c.category], ['Source', c.source], ['City', c.address?.city], ['Language', c.preferredLanguage], ['Created', formatDate(c.createdAt)], ['Last activity', timeAgo(c.lastActivityAt)], ['Last contacted', timeAgo(c.lastContactedAt)]] as const).map(([k, v]) => (
                   <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="col-span-2">{v || '—'}</dd></div>

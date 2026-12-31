@@ -5,6 +5,7 @@ import { Check, Minus } from 'lucide-react';
 import { SearchInput } from '@/components/shared/search-input';
 import { DataTable, type Column } from '@/components/tables/data-table';
 import { Badge, Card, Modal, Select, StatusBadge } from '@/components/ui';
+import { SignupDecision } from '@/features/admin/components/signup-decision';
 import { ActivityFeed } from '@/features/admin/components/activity-feed';
 import type { Signup } from '@/features/admin/lib/types';
 import { usePagedList } from '@/hooks/use-paged-list';
@@ -34,7 +35,7 @@ const Steps = ({ did }: { did: Signup['did'] }) => (
 export function SignupsView() {
   const list = usePagedList<Signup>('admin-signups', '/admin/signups', {}, 25);
   const [open, setOpen] = useState<Signup | null>(null);
-  const meta = list.meta as (PageMeta & { last24h?: number; last7d?: number }) | undefined;
+  const meta = list.meta as (PageMeta & { last24h?: number; last7d?: number; pending?: number }) | undefined;
 
   const columns: Column<Signup>[] = [
     { key: 'person', header: 'Person', cell: (s) => <div><Link href={`/users/${s.id}`} className="font-medium hover:underline">{s.fullName}</Link><p className="text-xs text-muted">{s.email}</p>{s.phone && <p className="text-xs text-muted">{s.phone}</p>}</div> },
@@ -48,11 +49,17 @@ export function SignupsView() {
           {!s.emailVerified && <Badge tone="yellow">Email not verified</Badge>}
           {s.status !== 'active' && <StatusBadge status={s.status} />}
         </div>
+        {s.decidedAt && <p className="text-xs text-muted">{s.status === 'rejected' ? 'Rejected' : 'Accepted'} {formatDateTime(s.decidedAt)}{s.decidedBy && ` by ${s.decidedBy}`}</p>}
       </div>
     ) },
     { key: 'seen', header: 'Last seen', cell: (s) => <div className="whitespace-nowrap"><p>{s.online ? <span className="font-medium text-green-600">Online now</span> : s.lastSeenAt ? timeAgo(s.lastSeenAt) : 'Never'}</p><p className="text-xs tabular-nums text-muted">Actions: {formatNumber(s.did.actions)}</p><p className="text-xs tabular-nums text-muted">Pages opened: {formatNumber(s.did.pages)}</p></div> },
     { key: 'did', header: 'Done so far', cell: (s) => <Steps did={s.did} /> },
-    { key: 'open', header: '', className: 'text-right', cell: (s) => <button type="button" onClick={() => setOpen(s)} className="text-sm font-medium whitespace-nowrap text-brand-600 hover:underline">Activity</button> },
+    { key: 'open', header: '', className: 'text-right', cell: (s) => (
+      <div className="flex flex-col items-end gap-2">
+        {(s.status === 'pending' || s.status === 'rejected') && <SignupDecision signup={s} />}
+        <button type="button" onClick={() => setOpen(s)} className="text-sm font-medium whitespace-nowrap text-brand-600 hover:underline">Activity</button>
+      </div>
+    ) },
   ];
 
   return (
@@ -62,6 +69,9 @@ export function SignupsView() {
         <div className="w-44"><Select aria-label="How they signed up" value={String(list.params.method ?? '')} onChange={(e) => list.set({ method: e.target.value || undefined })}>
           <option value="">Every method</option>
           {Object.entries(METHODS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </Select></div>
+        <div className="w-44"><Select aria-label="Status" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value || undefined })}>
+          <option value="">Any status</option><option value="pending">Waiting for you{meta?.pending ? ` (${meta.pending})` : ''}</option><option value="active">Active</option><option value="rejected">Rejected</option><option value="disabled">Disabled</option>
         </Select></div>
         {meta && <span className="ml-auto text-sm text-muted">{formatNumber(meta.total)} accounts · {formatNumber(meta.last24h)} new in 24 h · {formatNumber(meta.last7d)} in 7 days</span>}
       </div>

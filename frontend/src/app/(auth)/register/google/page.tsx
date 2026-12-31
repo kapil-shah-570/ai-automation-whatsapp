@@ -6,12 +6,13 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { Building2, User as UserIcon } from 'lucide-react';
+import { PendingApproval } from '@/components/auth/pending-approval';
 import { Button, Field, Spinner } from '@/components/ui';
 import { ApiError, api, errorMessage } from '@/lib/api-client';
 import { startSession } from '@/lib/auth';
 import { guessDialCountry } from '@/lib/dial-codes';
 import { googleSignupSchema } from '@/schemas/auth';
-import type { User } from '@/types/api';
+import type { SignupResult } from '@/types/api';
 import { IconInput } from '../_components/icon-input';
 import { PhoneField } from '../_components/phone-field';
 
@@ -40,6 +41,7 @@ export default function GoogleSignupPage() {
 function FinishForm({ profile }: { profile: Profile }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const { register, control, handleSubmit, setError: setFieldError, formState: { errors, isSubmitting } } = useForm<Form>({
     resolver: zodResolver(googleSignupSchema),
     mode: 'onTouched',
@@ -48,7 +50,9 @@ function FinishForm({ profile }: { profile: Profile }) {
   const onSubmit = async (v: Form) => {
     setError(null);
     try {
-      await startSession(await api.post<{ accessToken: string; user: User }>('/auth/google/complete', { ...v, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      const r = await api.post<SignupResult>('/auth/google/complete', { ...v, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      if ('pendingApproval' in r) return setWaiting(true);
+      await startSession(r);
       router.replace('/dashboard');
     } catch (e) {
       const details = e instanceof ApiError && Array.isArray(e.details) ? (e.details as { path?: string; message?: string }[]) : [];
@@ -57,6 +61,7 @@ function FinishForm({ profile }: { profile: Profile }) {
       setError(known.length ? 'Please correct the highlighted fields.' : errorMessage(e));
     }
   };
+  if (waiting) return <PendingApproval email={profile.email} />;
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
       <div>

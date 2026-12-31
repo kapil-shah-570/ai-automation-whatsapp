@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Copy, KeyRound, LogOut, Mail, Power, Wand2 } from 'lucide-react';
 import { Button, Card, ConfirmDialog, Field, Input, PasswordInput, Select } from '@/components/ui';
@@ -85,7 +86,9 @@ export function LoginTab({ account: a }: { account: AccountDetail }) {
         <section>
           <h3 className="mb-2 font-medium">Access</h3>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant={active ? 'danger' : 'primary'} disabled={locked} onClick={() => setAsk('status')}><Power className="h-4 w-4" /> {active ? 'Disable account' : 'Enable account'}</Button>
+            {a.status === 'pending' || a.status === 'rejected'
+              ? <Link href="/signups" className="text-sm font-medium text-brand-600 hover:underline">{a.status === 'pending' ? 'Waiting for you to accept: open Signups' : 'Signup rejected: open Signups'}</Link>
+              : <Button size="sm" variant={active ? 'danger' : 'primary'} disabled={locked} onClick={() => setAsk('status')}><Power className="h-4 w-4" /> {active ? 'Disable account' : 'Enable account'}</Button>}
             <Button size="sm" variant="outline" disabled={locked} loading={signOut.isPending} onClick={() => signOut.mutate(undefined)}><LogOut className="h-4 w-4" /> Sign out of all devices</Button>
           </div>
         </section>

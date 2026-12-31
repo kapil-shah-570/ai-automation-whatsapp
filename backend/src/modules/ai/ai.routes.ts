@@ -12,7 +12,7 @@ import { aiStats, askAssistant, draftForConversation, generateSupportAnswer, sum
 import { aiOverview, resolveAiConfig } from './ai.client';
 import { relearnKnowledge, staleKnowledge } from '../knowledge-base/knowledge.service';
 import { relearnTrained, staleTrained } from '../trained-answers/match';
-import { relearnMemory } from '../chat-memory/chat-memory.service';
+import { relearnMemory, unlearnAnswer } from '../chat-memory/chat-memory.service';
 import { audit } from '../audit-logs/audit-logs.service';
 
 const oid = z.string().regex(/^[a-f0-9]{24}$/);
@@ -74,6 +74,7 @@ aiRouter.get('/interactions', authorize('ai:use'), validate({ query: paginationS
 aiRouter.post('/interactions/:id/feedback', authorize('ai:use'), validate({ params: z.object({ id: oid }), body: z.object({ rating: z.enum(['up', 'down']), note: z.string().max(500).optional() }) }), h(async (req, res) => {
   const r = await AiInteractionModel.updateOne({ _id: req.params.id, organizationId: req.auth!.orgId }, { feedback: { rating: req.body.rating, note: req.body.note, by: req.auth!.userId, at: new Date() } });
   if (!r.matchedCount) throw NotFound('Interaction');
+  if (req.body.rating === 'down') await unlearnAnswer(req.auth!.orgId, req.params.id as string);
   ok(res, { saved: true });
 }));
 aiRouter.get('/stats', authorize('analytics:read'), validate({ query: z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }) }), h(async (req, res) => ok(res, await aiStats(req.auth!.orgId, req.vquery.days))));

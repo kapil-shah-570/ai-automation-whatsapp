@@ -2,7 +2,7 @@
 import { cn } from '@/lib/utils';
 export interface TabItem { key: string; label: string; count?: number }
 export const Tabs = ({ items, value, onChange, className }: { items: TabItem[]; value: string; onChange: (k: string) => void; className?: string }) => (
-  <div role="tablist" className={cn('flex gap-1 overflow-x-auto border-b border-default', className)}>
+  <div role="tablist" className={cn('flex gap-1 overflow-x-auto overflow-y-hidden border-b border-default', className)}>
     {items.map((t) => (
       <button
         key={t.key}

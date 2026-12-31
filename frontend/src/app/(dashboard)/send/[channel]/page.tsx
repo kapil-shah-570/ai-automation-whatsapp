@@ -26,6 +26,7 @@ import type { EmailSender } from '@/components/email/sender/sender-picker';
 import { TimingStep } from './_components/timing-step';
 import { SendSummary, countFor, type ChannelEstimate } from './_components/send-summary';
 import { InboxCheck } from '@/components/email/deliverability';
+import { SkipRiskyBox } from './_components/skip-risky-box';
 import { TestSendBox } from './_components/test-send-box';
 import { OptInBox } from './_components/opt-in-box';
 
@@ -63,6 +64,7 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
   const [when, setWhen] = useState<'now' | 'later'>('now');
   const [at, setAt] = useState('');
   const [speed, setSpeed] = useState(60);
+  const [skipRisky, setSkipRisky] = useState(false);
   const [confirm, setConfirm] = useState(false);
 
   const integrations = useQuery({ queryKey: ['integrations', 'list'], queryFn: () => api.get<Integration[]>('/integrations'), enabled: can('integrations:manage'), retry: false });
@@ -78,10 +80,12 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
     if (who === 'campaign') return followIds?.length ? { type: 'customers', customerIds: followIds } : null;
     return segmentId ? { type: 'segment', segmentId } : null;
   }, [who, tag, segmentId, picked, followIds, fileIds, sentBefore]);
+  // WhatsApp ignores it, so one choice serves both channels.
+  const sendTo: CampaignAudience | null = useMemo(() => (audience && skipRisky ? { ...audience, skipRisky } : audience), [audience, skipRisky]);
   // Written messages and instant templates only reach people who wrote in the last 24 hours.
   const needsWindow = wa?.type === 'text' || waInstant;
-  const [debounced, setDebounced] = useState(audience);
-  useEffect(() => { const t = setTimeout(() => setDebounced(audience), 400); return () => clearTimeout(t); }, [audience]);
+  const [debounced, setDebounced] = useState(sendTo);
+  useEffect(() => { const t = setTimeout(() => setDebounced(sendTo), 400); return () => clearTimeout(t); }, [sendTo]);
   const estimateQs = useQueries({
     queries: channels.map((c) => ({
       queryKey: ['campaign-estimate', c, debounced], enabled: !!debounced, retry: false,
@@ -109,7 +113,7 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
       if (countOf(c) === 0) continue; // nobody to reach on this channel
       const name = c === 'email' ? email.subject.trim().slice(0, 120) : wa?.type === 'template' ? `WhatsApp: ${wa.template.name}` : `WhatsApp: ${(wa?.type === 'text' ? wa.text : '').trim().slice(0, 40)}`;
       const created = await api.post<Campaign>('/campaigns', {
-        name: `${name} (${new Date().toLocaleDateString()})`, channel: c, audience, purpose, throttlePerMinute: speed, respectQuietHours: true,
+        name: `${name} (${new Date().toLocaleDateString()})`, channel: c, audience: sendTo, purpose, throttlePerMinute: speed, respectQuietHours: true,
         content: c === 'email' ? payloads.email : payloads.whatsapp,
       });
       if (!can('campaigns:send')) { results.push({ campaign: created, approvalRequired: false, draftOnly: true }); continue; }
@@ -156,7 +160,7 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
               onClear={() => { setWa(null); setWaTemplate(null); setWaInstant(false); setWaMarketing(false); }} onPick={(m, t) => { setWa(m); setWaTemplate(t); setWaInstant(t.source === 'instant'); setWaMarketing(t.category === 'MARKETING'); if (t.category === 'MARKETING') setPurpose('marketing'); }} />
           )}
           {channels.includes('email') && <EmailMessage n={channels.includes('whatsapp') ? 3 : 2} email={email} setEmail={setEmail} sender={sender} setSender={setSender} purpose={purpose} onRendered={setRendered} />}
-          {audience && <RecipientsPreview channel={channels[0]!} audience={audience} purpose={purpose} needsWindow={channels[0] === 'whatsapp' && needsWindow} />}
+          {sendTo && <RecipientsPreview channel={channels[0]!} audience={sendTo} purpose={purpose} needsWindow={channels[0] === 'whatsapp' && needsWindow} />}
           <TimingStep n={channels.length + 2} channels={channels} recipients={recipients} when={when} setWhen={setWhen} at={at} setAt={setAt} speed={speed} setSpeed={setSpeed} />
         </div>
 
@@ -166,6 +170,7 @@ export default function SendPage({ params }: { params: Promise<{ channel: string
             audienceOk={!!audience} contentOk={contentOk} whenOk={when === 'now' || !!at} when={when}
             canSend={can('campaigns:send')} onSend={() => setConfirm(true)} instantWa={needsWindow}
           />
+          {audience && !!estimates.email?.riskyEmail && <SkipRiskyBox count={estimates.email.riskyEmail} on={skipRisky} setOn={setSkipRisky} />}
           {channels.includes('whatsapp') && needsWindow && !!wa && estimates.whatsapp && countOf('whatsapp') === 0 && countFor(estimates.whatsapp, purpose) > 0 && (
             <WindowHelp reachableWithApproved={countFor(estimates.whatsapp, purpose)} instantTemplate={waInstant ? waTemplate : null}
               onUseTemplate={() => { setWaMode('template'); setWa(null); setWaTemplate(null); setWaInstant(false); setWaMarketing(false); }} />

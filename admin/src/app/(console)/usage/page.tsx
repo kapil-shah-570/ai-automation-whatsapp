@@ -97,7 +97,7 @@ export default function UsagePage() {
         <p className="mt-6 text-xs text-muted">
           {d.history.backfilledAt
             ? <>History is complete{d.history.since ? <> back to {d.history.since}</> : null}. Last updated {timeAgo(d.history.lastRollupAt)}; recent days refresh every hour as delivery and read receipts come in.</>
-            : <Badge tone="yellow">Building history from older messages in the background…</Badge>}
+            : <Badge tone="yellow" className="!whitespace-normal">Building history from older messages in the background…</Badge>}
           {' '}<Link className="text-brand-600 hover:underline" href="/sends">See bulk sends</Link> · <Link className="text-brand-600 hover:underline" href="/messages">See every message</Link>
         </p>
       )}

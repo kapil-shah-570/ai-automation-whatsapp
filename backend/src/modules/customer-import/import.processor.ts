@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Job } from 'bullmq';
+import { startCheck } from '../email/health/contact-check.service';
 import { Types } from 'mongoose';
 import { CustomerImportModel } from './import.model';
 import { streamRows, type FileKind } from './import.parser';
@@ -115,7 +116,9 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
           for (const [k, v] of Object.entries(customFields ?? {})) set[`customFields.${k}`] = v;
           // never overwrite an existing opt-out via import
           delete set.consent;
-          ops.push({ updateOne: { filter: { _id: match._id, organizationId: orgId }, update: { $set: set, ...(tags?.length || opts.tags?.length ? { $addToSet: { tags: { $each: [...(tags ?? []), ...(opts.tags ?? [])] } } } : {}) } } });
+          const newAddress = set.email && set.email !== match.email;
+          if (newAddress) set.emailChangedAt = now;
+          ops.push({ updateOne: { filter: { _id: match._id, organizationId: orgId }, update: { $set: set, ...(newAddress ? { $unset: { emailCheck: 1 } } : {}), ...(tags?.length || opts.tags?.length ? { $addToSet: { tags: { $each: [...(tags ?? []), ...(opts.tags ?? [])] } } } : {}) } } });
           opRows.push(b);
         } else {
           skipped++;
@@ -218,6 +221,7 @@ export const processImport = async (job: Job<{ importId: string; organizationId:
       status: 'completed', completedAt: new Date(), totalRows: processed, processedRows: processed, createdCount: created, updatedCount: updated, skippedCount: skipped, errorCount, errors, errorReportPath,
     });
     await job.updateProgress(100);
+    await startCheck(orgId);
     // Note: importing never messages customers. Automations triggered by this event must check consent/approval.
     bus.emit('customers.imported', { organizationId: orgId, importId: String(imp._id), customerIds: createdIds.slice(0, 10000), createdCount: created });
     await notify({

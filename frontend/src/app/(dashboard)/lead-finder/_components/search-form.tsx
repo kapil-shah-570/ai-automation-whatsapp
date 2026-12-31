@@ -34,8 +34,8 @@ export const SearchForm = ({ onStarted, initial, onCancel }: { onStarted: (s: Le
 
   return (
     <Card className="p-5">
-      <div className="mb-4 flex items-center gap-2">
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">1</span>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">1</span>
         <h2 className="font-semibold">Find businesses</h2>
         <span className="text-sm text-muted">Say what and where. Filters come after the search.</span>
       </div>

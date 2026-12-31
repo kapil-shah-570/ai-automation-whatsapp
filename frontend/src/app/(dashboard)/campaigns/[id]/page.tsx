@@ -69,8 +69,8 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
         <StatCard label="Sent" value={s?.sent ?? 0} hint={s?.queued ? `${formatNumber(s.queued)} queued` : undefined} />
         <StatCard label="Delivered" value={s?.delivered ?? 0} hint={s?.sent ? formatPercent(s.delivered / s.sent) : undefined} />
         <StatCard label={c.channel === 'email' ? 'Opened (est.)' : 'Read'} value={s?.read ?? 0} hint={s?.delivered ? formatPercent(s.read / s.delivered) : undefined} />
-        <StatCard label="Failed" value={s?.failed ?? 0} />
-        <StatCard label="Blocked by policy" value={s?.blocked ?? 0} hint="no consent, cap, opted out" />
+        <StatCard label="Failed" value={s?.failed ?? 0} hint={s?.returned ? `${formatNumber(s.returned)} came back (address does not work)` : undefined} />
+        <StatCard label="Blocked by policy" value={s?.blocked ?? 0} hint={s?.badEmail ? `${formatNumber(s.badEmail)} with an address that does not work` : 'no consent, cap, opted out'} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">

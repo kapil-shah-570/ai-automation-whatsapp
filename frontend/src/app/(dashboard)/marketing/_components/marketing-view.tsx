@@ -33,7 +33,7 @@ export function MarketingView() {
       <PageHeader title="AI Marketing" description="Generate on-brand copy from your brand settings, refine it, and send it for approval before it is used." actions={<Button onClick={() => setGenerating(true)}><Sparkles className="h-4 w-4" /> Generate content</Button>} />
       <AiStatusBanner />
       <Card>
-        <div className="flex flex-wrap gap-2 border-b border-default p-4">
+        <div className="flex flex-wrap gap-2 border-b border-default p-4 max-sm:[&>select]:w-[calc(50%-0.375rem)]">
           <Input className="w-56" placeholder="Search…" aria-label="Search" onChange={(e) => list.set({ search: e.target.value })} />
           <Select className="w-52" aria-label="Type" value={String(list.params.type ?? '')} onChange={(e) => list.set({ type: e.target.value })}><option value="">All types</option>{TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</Select>
           <Select className="w-44" aria-label="Status" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value })}><option value="">All statuses</option>{['draft', 'pending_approval', 'changes_requested', 'rejected', 'approved', 'used', 'archived'].map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}</Select>

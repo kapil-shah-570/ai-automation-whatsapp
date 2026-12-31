@@ -1,2 +1,2 @@
-/** Shared look of text inputs, text areas and selects. */
-export const inputBase = 'w-full rounded-lg border border-default bg-surface px-3 text-sm text-default placeholder:text-muted transition focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:opacity-60 aria-[invalid=true]:border-red-500';
+/** Shared look of text inputs, text areas and selects. Full width unless a className gives another width (e.g. w-40). */
+export const inputBase = '[:where(&)]:w-full max-w-full rounded-lg border border-default bg-surface px-3 text-sm text-default placeholder:text-muted transition focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:opacity-60 aria-[invalid=true]:border-red-500';

@@ -30,7 +30,7 @@ const EDITABLE: CampaignStatus[] = ['draft', 'changes_requested', 'rejected'];
 const alreadySentIds = (orgId: string, channel: string) =>
   MessageModel.distinct('customerId', { organizationId: new Types.ObjectId(orgId), channel, direction: 'outbound', source: 'campaign', status: { $in: ['queued', 'pending_approval', 'sent', 'delivered', 'read'] } } as never);
 
-export const audienceFilter = async (orgId: string, audience: { type: string; segmentId?: unknown; rules?: unknown; customerIds?: unknown[]; importIds?: unknown[]; sentBefore?: string | null }, channel: 'whatsapp' | 'email') => {
+export const audienceFilter = async (orgId: string, audience: { type: string; segmentId?: unknown; rules?: unknown; customerIds?: unknown[]; importIds?: unknown[]; sentBefore?: string | null; skipRisky?: boolean | null }, channel: 'whatsapp' | 'email') => {
   if (audience.type === 'customers') {
     const ids = (audience.customerIds ?? []).map((i) => new Types.ObjectId(String(i)));
     return { ...buildCustomerFilter(orgId, {}), _id: { $in: ids } };
@@ -53,9 +53,13 @@ const reachableFilter = (channel: 'whatsapp' | 'email') => ({
   [`consent.${channel}.status`]: { $ne: 'opted_out' },
 });
 
+/** Email addresses that are left out: those that do not work, and the risky ones when asked. */
+export const skippedChecks = (skipRisky?: boolean | null) => (skipRisky ? ['bad', 'risky'] : ['bad']);
+
 export const estimateAudience = async (orgId: string, channel: 'whatsapp' | 'email', audience: Parameters<typeof audienceFilter>[1]) => {
   const base = await audienceFilter(orgId, audience, channel);
-  const addr = reachableFilter(channel);
+  const everyone = reachableFilter(channel);
+  const addr: Record<string, unknown> = channel === 'email' ? { ...everyone, 'emailCheck.status': { $nin: skippedChecks(audience.skipRisky) } } : everyone;
   // WhatsApp only: who messaged in the last 24 hours (instant templates reach only them).
   const inWindow = { lastInboundAt: { $gte: new Date(Date.now() - 24 * 3600_000) } };
   const [total, reachable, optedIn, reachableInWindow, optedInInWindow] = await Promise.all([
@@ -65,7 +69,10 @@ export const estimateAudience = async (orgId: string, channel: 'whatsapp' | 'ema
     channel === 'whatsapp' ? CustomerModel.countDocuments({ ...base, ...addr, ...inWindow }) : 0,
     channel === 'whatsapp' ? CustomerModel.countDocuments({ ...base, ...addr, ...inWindow, [`consent.${channel}.status`]: 'opted_in' }) : 0,
   ]);
-  if (channel !== 'whatsapp') return { total, reachable, optedIn };
+  if (channel !== 'whatsapp') {
+    const [badEmail, riskyEmail] = await Promise.all((['bad', 'risky'] as const).map((status) => CustomerModel.countDocuments({ ...base, ...everyone, 'emailCheck.status': status })));
+    return { total, reachable, optedIn, badEmail, riskyEmail };
+  }
   // How many new people the number may message per rolling 24 hours (Meta's messaging limit), for the "takes N days" hint.
   const integ = await getIntegration<WaCredentials, WaConfig & { dailyLimit?: unknown }>(orgId, 'whatsapp').catch(() => null);
   const limits = integ ? await dailyContactLimit(orgId, integ.config) : { tier: null, limit: null };
@@ -358,7 +365,7 @@ export const dispatchCampaign = async (data: { organizationId: string; campaignI
       const common = { organizationId: data.organizationId, customerId, source: 'campaign' as const, purpose: c.purpose as 'marketing' | 'service', campaignId: String(c._id), idempotencyKey: `camp-${c._id}-${customerId}-${c.channel}`, delayMs: Math.max(0, startedAt + index * spacing - Date.now()) };
       try {
         if (c.channel === 'whatsapp') await queueWhatsAppMessage({ ...common, message: c.content!.whatsapp as never, personalize: true });
-        else await queueEmail({ ...common, subject: email!.subject!, html: email!.html!, text: email!.text ?? undefined, provider: email!.provider ?? undefined, accountKey: email!.accountKey ?? undefined });
+        else await queueEmail({ ...common, subject: email!.subject!, html: email!.html!, text: email!.text ?? undefined, provider: email!.provider ?? undefined, accountKey: email!.accountKey ?? undefined, skipRisky: c.audience?.skipRisky ?? undefined });
       } catch (err) {
         // Configuration errors (no integration, unapproved template) abort the campaign; per-customer issues are recorded as blocked messages.
         const e = err as { statusCode?: number; message: string };
@@ -455,14 +462,17 @@ const autoPause = async (c: { _id: unknown; organizationId: unknown; name: strin
 };
 
 export const campaignStats = async (campaignId: string) => {
-  const rows = await MessageModel.aggregate<{ _id: string; n: number }>([{ $match: { campaignId: new Types.ObjectId(campaignId) } }, { $group: { _id: '$status', n: { $sum: 1 } } }]);
-  const by = Object.fromEntries(rows.map((r) => [r._id, r.n])) as Record<string, number>;
-  const g = (k: string) => by[k] ?? 0;
+  const rows = await MessageModel.aggregate<{ _id: { status: string; code?: string }; n: number }>([{ $match: { campaignId: new Types.ObjectId(campaignId) } }, { $group: { _id: { status: '$status', code: '$error.code' }, n: { $sum: 1 } } }]);
+  const g = (status: string, codes?: string[]) => rows.reduce((t, r) => t + (r._id.status === status && (!codes || codes.includes(r._id.code ?? '')) ? r.n : 0), 0);
   // delivered includes read; sent includes delivered.
   const read = g('read');
   const delivered = g('delivered') + read;
   const sent = g('sent') + delivered;
-  return { targeted: rows.reduce((s, r) => s + r.n, 0), queued: g('queued'), blocked: g('blocked'), cancelled: g('cancelled'), sent, delivered, read, failed: g('failed') };
+  return {
+    targeted: rows.reduce((s, r) => s + r.n, 0), queued: g('queued'), blocked: g('blocked'), cancelled: g('cancelled'), sent, delivered, read, failed: g('failed'),
+    /** Emails that came back (part of failed), and people left out because their address does not work or is risky (part of blocked). */
+    returned: g('failed', ['BOUNCED', 'RETURNED']), badEmail: g('blocked', ['BAD_EMAIL', 'RISKY_EMAIL', 'SUPPRESSED']),
+  };
 };
 
 export const refreshCampaignStats = async (campaignId: string) => {

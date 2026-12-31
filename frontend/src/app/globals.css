@@ -38,6 +38,15 @@
   html.dark { color-scheme: dark; }
   body { background: var(--bg); color: var(--text); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
   *:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+  /* Nothing may push a page sideways: one-column grids stay as wide as the screen (not as their longest line),
+     long words and links wrap, and frames shrink. */
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  body { overflow-wrap: break-word; }
+  iframe { max-width: 100%; }
+}
+/* iPhones zoom the whole page in when a box with letters under 16px is tapped. */
+@media (max-width: 639px) and (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio']), select, textarea { font-size: 16px; }
 }
 
 @utility bg-surface { background-color: var(--surface); }

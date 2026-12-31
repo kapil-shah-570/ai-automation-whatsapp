@@ -42,7 +42,7 @@ export function RecipientsPreview({ channel, audience, purpose, needsWindow }: P
             <li key={r._id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2">
               {r.willGet ? <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" aria-label="Will get it" /> : <MinusCircle className="h-4 w-4 shrink-0 text-amber-600" aria-label="Skipped" />}
               <Link href={`/customers/${r._id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{r.fullName}</Link>
-              <span className="text-xs text-muted">{(channel === 'email' ? r.email : r.phone) ?? '—'}</span>
+              <span className="max-w-full pl-7 text-xs break-all text-muted sm:pl-0">{(channel === 'email' ? r.email : r.phone) ?? '—'}</span>
               <span className={`basis-full pl-7 text-xs ${r.willGet ? 'text-muted' : 'text-amber-700 dark:text-amber-400'}`}>
                 {r.willGet ? `Will get it${r.lastInboundAt ? ` · last wrote to you ${formatDateTime(r.lastInboundAt)}` : ''}` : r.reason}
               </span>

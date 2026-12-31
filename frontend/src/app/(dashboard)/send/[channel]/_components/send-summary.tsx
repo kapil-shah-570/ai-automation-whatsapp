@@ -8,6 +8,8 @@ import { ChecklistItem } from './checklist-item';
 
 export interface ChannelEstimate {
   total: number; reachable: number; optedIn: number; reachableInWindow?: number; optedInInWindow?: number;
+  /** Email only: people left out because their address does not work, and those whose address may not. */
+  badEmail?: number; riskyEmail?: number;
   /** WhatsApp only: Meta's limit on new people per rolling 24 hours (null/absent = unlimited). */
   dailyLimit?: { tier: string | null; perDay: number; usedLast24h: number } | null;
 }
@@ -58,7 +60,8 @@ export function SendSummary({ channels, purpose, estimates, loading, audienceOk,
           return (
             <ul key={c} className="space-y-1 text-xs text-muted">
               {channels.length > 1 && <li className="font-medium text-default">{channelLabel(c)}</li>}
-              <li>{formatNumber(e.total)} contacts selected · {formatNumber(e.reachable)} have {c === 'email' ? 'an email address' : 'a phone number'} and did not unsubscribe</li>
+              <li>{formatNumber(e.total)} contacts selected · {formatNumber(e.reachable)} have {c === 'email' ? 'a working email address' : 'a phone number'} and did not unsubscribe</li>
+              {!!e.badEmail && <li className="text-amber-700 dark:text-amber-400">{formatNumber(e.badEmail)} skipped: their email address does not work</li>}
               {purpose === 'marketing' && <li>{formatNumber(e.optedIn)} agreed to promotions{e.reachable > e.optedIn && <> · <span className="text-amber-700 dark:text-amber-400">{formatNumber(e.reachable - e.optedIn)} will be skipped</span></>}</li>}
               {instantOf(c) && <li>{formatNumber(countFor(e, purpose, true))} messaged you in the last 24 hours (a written message or instant template reaches only them)</li>}
               {c === 'whatsapp' && !instantOf(c) && e.dailyLimit && (() => {

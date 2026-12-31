@@ -155,4 +155,27 @@ describe('message editor: what you write is what is sent', () => {
   it('turns HTML into editor text (best effort)', () => {
     expect(htmlToSource('<p>A &amp; B<br>next</p><hr><img src="https://x.test/i.png" alt="pic"><ol><li>one</li><li>two</li></ol>')).toBe('A & B\nnext\n\n---\n\n![pic](https://x.test/i.png)\n\n1. one\n2. two');
   });
+
+  it('uses the colours picked for one email, keeps them in the template, and goes back to the brand colour', async () => {
+    const { token } = await registerOrg();
+    await brand(token);
+    const email = { source: 'Hi [here](https://a.test)\n\n[button: Go](https://a.test)', design: 'branded', banner: { title: 'Sale' } };
+    const made = await request(app).post('/api/v1/email/templates').set(auth(token)).send({ ...email, name: 'Own colours', subject: 'S', colors: { main: '#c2185b', text: '#ffeeaa', background: '#101010' } }).expect(201);
+    const t = made.body.data;
+    expect(t.colors).toEqual({ main: '#c2185b', text: '#ffeeaa', background: '#101010' });
+    expect(t.html).toContain('background:#c2185b;padding:0');
+    expect(t.html).toContain('color:#ffeeaa;text-decoration:none');
+    expect(t.html).toContain('<div style="background:#101010;padding:24px 12px">');
+    expect(t.html).not.toContain('#0f766e');
+    // Changing something else keeps them.
+    const edited = await request(app).patch(`/api/v1/email/templates/${t._id}`).set(auth(token)).send({ banner: { title: 'New sale' } }).expect(200);
+    expect(edited.body.data.html).toContain('background:#c2185b');
+    const reset = await request(app).patch(`/api/v1/email/templates/${t._id}`).set(auth(token)).send({ colors: { main: '', text: '', background: '' } }).expect(200);
+    expect(reset.body.data.html).toContain('background:#0f766e;padding:0');
+    // A very light colour: dark words on it, and links that can still be read on white.
+    const light = await request(app).post('/api/v1/messaging/format').set(auth(token)).send({ channel: 'email', text: email.source, design: 'branded', banner: email.banner, colors: { main: '#ffee00' } }).expect(200);
+    expect(light.body.data.html).toContain('color:#1a1a1a;text-decoration:none');
+    expect(light.body.data.html).toContain('style="color:#222222;text-decoration:underline"');
+    await request(app).post('/api/v1/messaging/format').set(auth(token)).send({ channel: 'email', text: 'x', design: 'branded', colors: { main: 'red;x' } }).expect(400);
+  });
 });

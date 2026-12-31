@@ -6,6 +6,7 @@ import { asyncHandler as h } from '../../common/utils/async-handler';
 import { ok } from '../../common/responses';
 import { recordAudit } from '../audit-logs/audit-logs.service';
 import { passwordSchema } from '../auth/auth.validators';
+import { USER_STATUSES } from '../users/user.model';
 import { ROLES } from '../permissions/permissions';
 import { ACTIVITY_KINDS } from './admin.service';
 import { SEND_KINDS } from './usage.model';
@@ -26,7 +27,7 @@ const idOf = (req: Request) => req.params.id as string;
 /** Mounted under /admin, which already requires users:manage. */
 export const accountsRouter = Router();
 
-accountsRouter.get('/', validate({ query: page.extend({ search: z.string().trim().max(200).optional(), role: z.enum(ROLES).optional(), status: status.optional(), from: day, to: day, sort: z.enum(svc.ACCOUNT_SORTS).default('last_seen') }) }), h(async (req, res) => {
+accountsRouter.get('/', validate({ query: page.extend({ search: z.string().trim().max(200).optional(), role: z.enum(ROLES).optional(), status: z.enum(USER_STATUSES).optional(), from: day, to: day, sort: z.enum(svc.ACCOUNT_SORTS).default('last_seen') }) }), h(async (req, res) => {
   const r = await svc.listAccounts(req.auth!, req.vquery);
   ok(res, r.items, r.meta);
 }));

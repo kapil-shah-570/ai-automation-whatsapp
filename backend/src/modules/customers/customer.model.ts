@@ -2,6 +2,8 @@ import { Schema, model, type InferSchemaType, type HydratedDocument } from 'mong
 
 export const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'proposal', 'customer', 'lost'] as const;
 export const CONSENT_STATUSES = ['opted_in', 'opted_out', 'unknown'] as const;
+/** verified: an email arrived or they wrote. ok: the domain receives email. bad: does not exist (never sent to). unknown: could not be checked. */
+export const EMAIL_CHECKS = ['verified', 'ok', 'risky', 'bad', 'unknown'] as const;
 export const CHANNELS = ['whatsapp', 'email', 'sms'] as const;
 
 const consentChannel = new Schema(
@@ -20,6 +22,13 @@ const customerSchema = new Schema(
     fullName: { type: String, required: true, trim: true, maxlength: 200 },
     phone: { type: String, trim: true }, // E.164
     email: { type: String, trim: true, lowercase: true },
+    /** What is known about the email address (see email/health). Empty = not checked yet. */
+    emailCheck: {
+      type: new Schema({ status: { type: String, enum: EMAIL_CHECKS }, reason: String, suggestion: String, checkedAt: Date }, { _id: false }),
+      default: undefined,
+    },
+    /** When the address was changed: what happened to the old one says nothing about the new one. */
+    emailChangedAt: Date,
     companyName: { type: String, trim: true, maxlength: 200 },
     address: {
       line1: String, line2: String, city: String, state: String, postalCode: String,
@@ -66,7 +75,13 @@ customerSchema.index({ organizationId: 1, archivedAt: 1 });
 customerSchema.index({ organizationId: 1, importIds: 1 });
 customerSchema.index({ organizationId: 1, importId: 1 });
 customerSchema.index({ organizationId: 1, lastActivityAt: -1 });
+customerSchema.index({ 'emailCheck.status': 1, email: 1 });
+customerSchema.index({ organizationId: 1, 'emailCheck.status': 1 });
 customerSchema.index({ fullName: 'text', email: 'text', companyName: 'text', phone: 'text' });
+
+customerSchema.pre('save', function () {
+  if (!this.isNew && this.isModified('email')) this.set({ emailCheck: undefined, emailChangedAt: new Date() });
+});
 
 export type Customer = InferSchemaType<typeof customerSchema>;
 export type CustomerDoc = HydratedDocument<Customer>;

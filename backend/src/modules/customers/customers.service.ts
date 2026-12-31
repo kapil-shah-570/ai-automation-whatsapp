@@ -15,6 +15,7 @@ import { BadRequest, Conflict, NotFound } from '../../common/errors';
 import { normalizePhone } from '../../common/utils/phone';
 import { normalizeEmail } from '../../common/utils/email';
 import { pageMeta, parseSort, toSkip } from '../../common/utils/pagination';
+import { startCheck } from '../email/health/contact-check.service';
 import { bus } from '../../events/bus';
 import type { RuleSet } from '../customer-segments/segment-rules';
 
@@ -89,6 +90,7 @@ export const createCustomer = async (orgId: string, actorId: string | undefined,
   const c = await CustomerModel.create({ ...data, organizationId: orgId, createdBy: actorId });
   await logActivity({ organizationId: orgId, customerId: String(c._id), type: 'created', title: 'Customer created', actorId, metadata: { source: c.source } });
   bus.emit('customer.created', { organizationId: orgId, customerId: String(c._id), source: c.source ?? undefined });
+  if (c.email) await startCheck(orgId);
   return c.toObject({ flattenMaps: true });
 };
 
@@ -115,6 +117,7 @@ export const updateCustomer = async (orgId: string, actorId: string | undefined,
   }
   if (consent) for (const [ch, v] of Object.entries(consent)) c.set(`consent.${ch}`, v);
   await c.save();
+  if ('email' in input && c.email && !c.emailCheck) await startCheck(orgId);
   const changes = Object.keys(input);
   if (prevStatus !== c.leadStatus) await logActivity({ organizationId: orgId, customerId: id, type: 'status_changed', title: `Lead status: ${prevStatus} → ${c.leadStatus}`, actorId });
   if (prevAssignee !== (c.assignedTo ? String(c.assignedTo) : null)) await logActivity({ organizationId: orgId, customerId: id, type: 'assigned', title: 'Assignment changed', actorId, metadata: { assignedTo: c.assignedTo } });

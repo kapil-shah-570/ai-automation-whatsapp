@@ -10,6 +10,7 @@ const emailTemplateSchema = new Schema(
     source: { type: String, maxlength: 100_000 },
     design: { type: String, enum: ['letter', 'branded'] },
     banner: { title: String, subtitle: String, imageUrl: String },
+    colors: { main: String, text: String, background: String },
     preheader: { type: String, maxlength: 200 },
     category: { type: String, enum: ['marketing', 'transactional', 'follow_up'], default: 'marketing' },
     aiGenerated: { type: Boolean, default: false },

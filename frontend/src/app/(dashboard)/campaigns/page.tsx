@@ -44,7 +44,7 @@ export default function CampaignsPage() {
     <RequirePermission permission="campaigns:read">
       <PageHeader title="Campaigns" description="Bulk WhatsApp and email sends. They go out as soon as you send. Consent, weekly limits and quiet hours are respected." actions={can('campaigns:write') && <Link href="/campaigns/new"><Button><Plus className="h-4 w-4" /> New campaign</Button></Link>} />
       <Card>
-        <div className="flex flex-wrap gap-2 border-b border-default p-4">
+        <div className="flex flex-wrap gap-2 border-b border-default p-4 max-sm:[&>select]:w-[calc(50%-0.375rem)]">
           <Input className="w-56" placeholder="Search campaigns…" aria-label="Search" onChange={(e) => list.set({ search: e.target.value })} />
           <Select className="w-44" aria-label="Status" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value })}><option value="">All statuses</option>{CAMPAIGN_STATUS_LIST.map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}</Select>
           <Select className="w-36" aria-label="Channel" value={String(list.params.channel ?? '')} onChange={(e) => list.set({ channel: e.target.value })}><option value="">All channels</option><option value="whatsapp">WhatsApp</option><option value="email">Email</option></Select>

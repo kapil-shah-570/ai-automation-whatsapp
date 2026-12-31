@@ -35,6 +35,8 @@ export const updateUser = async (actor: AuthContext, id: string, patch: { role?:
   if (id === actor.userId && (patch.role || patch.status === 'disabled')) throw BadRequest('You cannot change your own role or disable yourself');
   const target = await UserModel.findOne({ _id: id, organizationId: actor.orgId });
   if (!target) throw NotFound('User');
+  // Accepting has its own steps (email to the person, who decided): it cannot be skipped by switching the status.
+  if (patch.status && ['pending', 'rejected'].includes(target.status)) throw BadRequest('This signup was not accepted yet. Accept or reject it in Team & invitations → Signup requests.');
   const allowed = assignableRoles(actor.role);
   if (!allowed.includes(target.role as Role)) throw Forbidden('You cannot modify a user with this role');
   if (patch.role && !allowed.includes(patch.role)) throw Forbidden('You cannot assign this role');
@@ -62,24 +64,47 @@ export const updateProfile = async (userId: string, patch: Record<string, unknow
   return publicUser(u);
 };
 
+const INVITE_MS = 7 * 86400_000;
+const PENDING = { acceptedAt: null, revokedAt: null };
+
+/** Emails the link. When email does not work, the link is returned so the admin can share it. */
+const sendInvite = async (inv: { _id: unknown; email: string; role: string; expiresAt: Date; organizationId: unknown }, token: string) => {
+  const org = await OrganizationModel.findById(inv.organizationId).lean();
+  const link = `${env.APP_URL}/accept-invitation?token=${token}`;
+  const mail = await sendSystemEmail(inv.email, `You're invited to ${org?.name ?? 'the team'}`, `<p>You have been invited to join <b>${escapeHtml(org?.name ?? 'the team')}</b>.</p><p><a href="${link}">Accept invitation</a> (valid 7 days)</p>`, `Accept invitation: ${link}`);
+  return { id: String(inv._id), email: inv.email, role: inv.role, expiresAt: inv.expiresAt, emailDelivered: mail.delivered, ...(mail.delivered ? {} : { inviteLink: link }) };
+};
+
 export const inviteUser = async (actor: AuthContext, email: string, role: Role) => {
   if (!assignableRoles(actor.role).includes(role)) throw Forbidden('You cannot invite users with this role');
   if (await UserModel.exists({ email })) throw Conflict('A user with this email already exists');
-  await InvitationModel.updateMany({ organizationId: actor.orgId, email, acceptedAt: null, revokedAt: null }, { revokedAt: new Date() });
+  await InvitationModel.updateMany({ organizationId: actor.orgId, email, ...PENDING }, { revokedAt: new Date() });
   const token = randomToken();
-  const inv = await InvitationModel.create({
-    organizationId: actor.orgId, email, role, tokenHash: sha256(token), invitedBy: actor.userId, expiresAt: new Date(Date.now() + 7 * 86400_000),
-  });
-  const org = await OrganizationModel.findById(actor.orgId).lean();
-  const link = `${env.APP_URL}/accept-invitation?token=${token}`;
-  const mail = await sendSystemEmail(email, `You're invited to ${org?.name ?? 'the team'}`, `<p>You have been invited to join <b>${escapeHtml(org?.name ?? 'the team')}</b>.</p><p><a href="${link}">Accept invitation</a> (valid 7 days)</p>`, `Accept invitation: ${link}`);
-  return { id: String(inv._id), email, role, expiresAt: inv.expiresAt, emailDelivered: mail.delivered, ...(mail.delivered ? {} : { inviteLink: link }) };
+  const inv = await InvitationModel.create({ organizationId: actor.orgId, email, role, tokenHash: sha256(token), invitedBy: actor.userId, expiresAt: new Date(Date.now() + INVITE_MS) });
+  return sendInvite(inv, token);
 };
 
-export const listInvitations = async (orgId: string) =>
-  (await InvitationModel.find({ organizationId: orgId, acceptedAt: null, revokedAt: null, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).lean()).map((i) => ({
-    id: String(i._id), email: i.email, role: i.role, expiresAt: i.expiresAt, createdAt: i.createdAt,
+/** A new link valid for another 7 days; the earlier link stops working. Also for invitations that ran out. */
+export const resendInvitation = async (actor: AuthContext, id: string) => {
+  const old = await InvitationModel.findOne({ _id: id, organizationId: actor.orgId, ...PENDING }).lean();
+  if (!old) throw NotFound('Invitation');
+  if (!assignableRoles(actor.role).includes(old.role as Role)) throw Forbidden('You cannot invite users with this role');
+  if (await UserModel.exists({ email: old.email })) throw Conflict('A user with this email already exists');
+  const token = randomToken();
+  const inv = await InvitationModel.findOneAndUpdate({ _id: id, ...PENDING }, { tokenHash: sha256(token), expiresAt: new Date(Date.now() + INVITE_MS) }, { returnDocument: 'after' });
+  if (!inv) throw NotFound('Invitation');
+  return sendInvite(inv, token);
+};
+
+/** Every invitation, newest first, with what became of it. */
+export const listInvitations = async (orgId: string) => {
+  const rows = await InvitationModel.find({ organizationId: orgId }).sort({ createdAt: -1 }).limit(500).populate<{ invitedBy: { fullName?: string } | null }>('invitedBy', 'fullName').lean();
+  const now = Date.now();
+  return rows.map((i) => ({
+    id: String(i._id), email: i.email, role: i.role, expiresAt: i.expiresAt, createdAt: i.createdAt, acceptedAt: i.acceptedAt ?? null, invitedBy: i.invitedBy?.fullName ?? null,
+    status: i.acceptedAt ? 'accepted' : i.revokedAt ? 'cancelled' : i.expiresAt.getTime() <= now ? 'expired' : 'pending',
   }));
+};
 
 export const revokeInvitation = async (orgId: string, id: string) => {
   const r = await InvitationModel.updateOne({ _id: id, organizationId: orgId, acceptedAt: null }, { revokedAt: new Date() });

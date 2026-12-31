@@ -38,7 +38,7 @@ export function AiBrainCard({ ai, editable, canTeach, save }: { ai: AiSettings; 
             {JOBS.map((j) => {
               const job = q.data.jobs[j];
               return (
-                <li key={j} className="flex items-center justify-between gap-2">
+                <li key={j} className="flex flex-wrap items-center justify-between gap-x-2">
                   <span className="text-muted">{JOB_LABEL[j]}</span>
                   {job ? <span className="truncate font-medium" title={job.model}>{job.label}{job.source === 'platform' && <span className="ml-1 text-xs font-normal text-muted">(platform)</span>}</span>
                     : <Badge tone={j === 'embed' ? 'yellow' : 'gray'}>{j === 'embed' ? 'Word matching' : 'Off'}</Badge>}

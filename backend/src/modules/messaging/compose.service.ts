@@ -15,6 +15,8 @@ export interface EmailSource {
   source: string;
   design?: EmailDesign;
   banner?: { title?: string; subtitle?: string; imageUrl?: string };
+  /** Own colours of a branded design: banner, buttons and links; text on them; the page behind. Empty = normal. */
+  colors?: { main?: string | null; text?: string | null; background?: string | null } | null;
   /** Inbox preview line shown after the subject. */
   preheader?: string;
 }
@@ -47,8 +49,9 @@ export const brandLook = async (orgId: string, opts: { marketing?: boolean } = {
 export const composeEmail = async (orgId: string, e: EmailSource, opts: { marketing?: boolean } = {}) => {
   const banner = e.banner?.title?.trim() ? { title: e.banner.title.trim(), subtitle: e.banner.subtitle?.trim() || undefined, imageUrl: e.banner.imageUrl?.trim() || undefined } : undefined;
   const pre = e.preheader?.trim() ? emailPreheader(e.preheader.trim()) : '';
-  const html = e.design === 'branded'
-    ? toEmailHtml(e.source, { ...(await brandLook(orgId, opts)), banner })
+  const look = e.design === 'branded' ? await brandLook(orgId, opts) : undefined;
+  const html = look
+    ? toEmailHtml(e.source, { ...look, color: e.colors?.main || look.color, textColor: e.colors?.text || undefined, background: e.colors?.background || undefined, banner })
     : toEmailHtml(e.source);
   return { html: pre + html, text: toPlainText(e.source) };
 };

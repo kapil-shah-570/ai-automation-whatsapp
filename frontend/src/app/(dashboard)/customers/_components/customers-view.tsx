@@ -10,6 +10,7 @@ import { DataTable, type Column } from '@/components/tables/data-table';
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, Select, StatusBadge } from '@/components/ui';
 import { RequirePermission } from '@/components/layout/require-permission';
 import { CustomerForm } from './customer-form';
+import { ADDRESS_FILTERS, AddressBadge } from '@/components/email/health';
 import { ConsentBadge } from './consent-badge';
 import { CustomFieldsModal } from './custom-fields-modal';
 import { usePagedList } from '@/hooks/use-paged-list';
@@ -61,7 +62,7 @@ export function CustomersView({ scope }: { scope: CustomersScope }) {
 
   const columns: Column<Customer>[] = [
     { key: 'fullName', header: 'Customer', sortable: true, cell: (c) => <div className="min-w-40"><p className="font-medium">{c.fullName}</p><p className="text-xs text-muted">{c.companyName}</p></div> },
-    { key: 'contact', header: 'Contact', cell: (c) => <div className="text-xs"><p>{c.phone ?? '—'}</p><p className="text-muted">{c.email}</p></div> },
+    { key: 'contact', header: 'Contact', cell: (c) => <div className="text-xs"><p>{c.phone ?? '—'}</p><p className="text-muted">{c.email}</p>{c.email && <AddressBadge check={c.emailCheck} />}</div> },
     { key: 'leadStatus', header: 'Status', sortable: true, cell: (c) => <StatusBadge status={c.leadStatus} /> },
     { key: 'tags', header: 'Tags', cell: (c) => <div className="flex max-w-48 flex-wrap gap-1">{c.tags.slice(0, 3).map((t) => <Badge key={t}>{t}</Badge>)}{c.tags.length > 3 && <Badge>+{c.tags.length - 3}</Badge>}</div> },
     { key: 'consent', header: 'Consent', cell: (c) => <div className="flex flex-col gap-1"><ConsentBadge label="WA" status={c.consent?.whatsapp?.status} /><ConsentBadge label="Email" status={c.consent?.email?.status} /></div> },
@@ -83,7 +84,7 @@ export function CustomersView({ scope }: { scope: CustomersScope }) {
         {can('customers:write') && <Button onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" /> Add customer</Button>}
       </>} />
       <Card>
-        <div className="flex flex-wrap gap-2 border-b border-default p-4">
+        <div className="flex flex-wrap gap-2 border-b border-default p-4 max-sm:[&>select]:w-[calc(50%-0.375rem)]">
           <SearchInput value={String(list.params.search ?? '')} onChange={(search) => list.set({ search })} placeholder="Search name, phone, email, company" />
           <Select className="w-36" aria-label="Lead status" value={String(list.params.leadStatus ?? '')} onChange={(e) => list.set({ leadStatus: e.target.value })}>
             <option value="">All statuses</option>{LEAD_STATUSES.map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
@@ -94,8 +95,11 @@ export function CustomersView({ scope }: { scope: CustomersScope }) {
           <Select className="w-40" aria-label="Segment" value={String(list.params.segmentId ?? '')} onChange={(e) => list.set({ segmentId: e.target.value })}>
             <option value="">All segments</option>{segments.data?.data.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
           </Select>
-          <Select className="w-40" aria-label="WhatsApp consent" value={String(list.params.consentWhatsapp ?? '')} onChange={(e) => list.set({ consentWhatsapp: e.target.value })}>
+          <Select className="w-44" aria-label="WhatsApp consent" value={String(list.params.consentWhatsapp ?? '')} onChange={(e) => list.set({ consentWhatsapp: e.target.value })}>
             <option value="">WA consent: any</option><option value="opted_in">Opted in</option><option value="opted_out">Opted out</option><option value="unknown">Unknown</option>
+          </Select>
+          <Select className="w-40" aria-label="Email address" value={String(list.params.emailStatus ?? '')} onChange={(e) => list.set({ emailStatus: e.target.value })}>
+            <option value="">Email: any</option>{ADDRESS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
           </Select>
           <Select className="w-32" aria-label="Archived" value={String(list.params.archived ?? 'false')} onChange={(e) => list.set({ archived: e.target.value })}>
             <option value="false">Active</option><option value="true">Archived</option><option value="all">All</option>

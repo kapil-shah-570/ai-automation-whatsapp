@@ -26,7 +26,7 @@ export function ApprovalsView() {
     <RequirePermission permission="approvals:read">
       <PageHeader title="Approvals" description="Bulk messages, public AI content and social posts wait here for review before anything is sent or published." />
       <Card>
-        <div className="flex flex-wrap gap-2 border-b border-default p-4">
+        <div className="flex flex-wrap gap-2 border-b border-default p-4 max-sm:[&>select]:w-[calc(50%-0.375rem)]">
           <Select className="w-44" aria-label="Status" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value })}>
             <option value="">All</option>{['pending', 'approved', 'rejected', 'changes_requested', 'cancelled'].map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
           </Select>

@@ -7,7 +7,7 @@ import { processEmailWebhook } from '../tracking/email.webhooks';
  * Returned emails. A mail server first accepts an email ("sent") and may refuse it later: it then mails a delivery report
  * to the sender. SMTP and support mailboxes have no webhooks, so these reports are the only way to know.
  */
-export interface Bounce { messageIds: string[]; recipient?: string; /** The address itself is bad: never write to it again. */ hard: boolean; reason: string }
+export interface Bounce { messageIds: string[]; /** Our own ids, from the returned headers: also there when the provider changed the Message-ID (Gmail, Microsoft). */ ownIds: string[]; recipient?: string; /** The address itself is bad: never write to it again. */ hard: boolean; reason: string }
 
 const BAD_ADDRESS = /user unknown|unknown user|no such (user|recipient|mailbox|person|address)|(does not|doesn't|not) exist|mailbox (unavailable|not found)|unrouteable|unroutable|nxdomain|(domain|host)( name)? not found|no mx|invalid (recipient|mailbox|address)|account .{0,40}(disabled|inactive)|recipient (not found|unknown)/i;
 const REFUSED = /spam|blocked|block ?list|black ?list|policy|reputation|dmarc|dkim|spf|unsolicited|not authenticated|unauthenticated|suspicious|content rejected/i;
@@ -33,7 +33,8 @@ export const parseBounce = (raw: string, mail: ParsedMail): Bounce | null => {
   const own = mail.messageId;
   const messageIds = [...new Set([...text.matchAll(/^(?:x-original-)?message-id:\s*(<[^<>\s]+>)/gim)].map((m) => m[1]!)
     .concat(mail.inReplyTo ?? [], mail.references ?? []))].filter((id) => id !== own).slice(0, 20);
-  if (!messageIds.length) return null;
+  const ownIds = [...new Set([...text.matchAll(/^x-aba-message-id:\s*([a-f0-9]{24})\b/gim)].map((m) => m[1]!.toLowerCase()))].slice(0, 5);
+  if (!messageIds.length && !ownIds.length) return null;
 
   const recipient = (field('Final-Recipient') ?? field('Original-Recipient') ?? (typeof failedHeader === 'string' ? failedHeader.split(',')[0] : undefined))?.replace(/[<>]/g, '').trim().toLowerCase();
   // Without a status part (older mail servers) the server's answer is in the text, e.g. "550 5.1.1 No such user".
@@ -44,15 +45,15 @@ export const parseBounce = (raw: string, mail: ParsedMail): Bounce | null => {
   const full = !refused && (/\.2\.2$/.test(status) || FULL.test(answer));
   const hard = !refused && !full && (/^5\.1\.(0|1|2|3|10)$/.test(status) || status === '5.2.1' || BAD_ADDRESS.test(answer));
   const plain = refused ? 'The other mail server refused this email (spam filter or security rule)' : full ? 'The person\'s mailbox is full' : hard ? 'This email address does not exist' : 'The email could not be delivered';
-  return { messageIds, recipient, hard, reason: `${plain}.${answer ? ` Server answer: ${answer}` : ''}` };
+  return { messageIds, ownIds, recipient, hard, reason: `${plain}.${answer ? ` Server answer: ${answer}` : ''}` };
 };
 
 /** Marks the returned message as failed. Only messages this organization sent are matched, by their Message-ID. */
 export const applyBounce = async (orgId: string, b: Bounce, at = new Date()) => {
-  const msg = await MessageModel.findOne({ organizationId: orgId, direction: 'outbound', providerMessageId: { $in: b.messageIds.flatMap((id) => [`smtp:${id}`, `mailbox:${id}`]) } }).select('providerMessageId status campaignId').lean();
+  const msg = await MessageModel.findOne({ organizationId: orgId, channel: 'email', direction: 'outbound', $or: [{ providerMessageId: { $in: b.messageIds.flatMap((id) => [`smtp:${id}`, `mailbox:${id}`]) } }, { _id: { $in: b.ownIds } }] }).select('providerMessageId status campaignId').lean();
   if (!msg) return { matched: false };
   if (msg.status !== 'failed') {
-    await processEmailWebhook({ organizationId: orgId, provider: 'mailbox', events: [{ providerMessageId: msg.providerMessageId!, kind: b.hard ? 'bounced' : 'returned', at: at.toISOString(), detail: b.reason }] });
+    await processEmailWebhook({ organizationId: orgId, provider: 'mailbox', events: [{ messageId: String(msg._id), kind: b.hard ? 'bounced' : 'returned', at: at.toISOString(), detail: b.reason }] });
     if (msg.campaignId) await refreshCampaignStats(String(msg.campaignId));
   }
   return { matched: true };

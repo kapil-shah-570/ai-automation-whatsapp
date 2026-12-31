@@ -11,6 +11,7 @@ import { CustomerModel } from '../../customers/customer.model';
 import { logActivity } from '../../customers/activity.service';
 import { setConsent } from '../../customers/customers.service';
 import { suppress } from '../../suppressions/suppression.model';
+import { checkContact, markArrived, markBad } from '../health/contact-check.service';
 import { bus } from '../../../events/bus';
 import { publishRealtime } from '../../../events/realtime';
 import { redis } from '../../../database/redis';
@@ -18,7 +19,8 @@ import { redis } from '../../../database/redis';
 export type EmailEventKind = 'sent' | 'delivered' | 'opened' | 'clicked' | 'bounced' | 'soft_bounced' | 'complained' | 'delayed'
   /** Came back for good, but the address may be fine (refused as spam, mailbox full): failed, not added to the "never send" list. */
   | 'returned';
-export interface NormalizedEmailEvent { providerMessageId: string; kind: EmailEventKind; email?: string; at: string; detail?: string }
+/** messageId: our own message id, for signs that do not come from a provider. */
+export interface NormalizedEmailEvent { providerMessageId?: string; messageId?: string; kind: EmailEventKind; email?: string; at: string; detail?: string }
 
 // ---------- Resend (Svix signatures) ----------
 export const verifySvix = (secret: string, headers: Record<string, string | undefined>, rawBody: string, toleranceSec = 300) => {
@@ -98,7 +100,7 @@ export const processEmailWebhook = async (data: { organizationId: string; provid
   const orgId = data.organizationId;
   let applied = 0;
   for (const ev of data.events) {
-    const msg = await MessageModel.findOne({ organizationId: orgId, providerMessageId: ev.providerMessageId });
+    const msg = await MessageModel.findOne({ organizationId: orgId, ...(ev.messageId ? { _id: ev.messageId } : { providerMessageId: ev.providerMessageId ?? '-' }) });
     if (!msg) continue;
     const at = new Date(ev.at);
     const customerId = String(msg.customerId);
@@ -132,6 +134,9 @@ export const processEmailWebhook = async (data: { organizationId: string; provid
       }
     }
     await msg.save();
+    if (ev.kind === 'bounced' && address) await markBad(orgId, address, ev.detail);
+    if (ev.kind === 'returned') await checkContact(orgId, customerId);
+    if (['delivered', 'opened', 'clicked'].includes(ev.kind) && msg.status !== 'failed') await markArrived(orgId, customerId);
     if (['clicked', 'bounced', 'returned', 'complained', 'opened'].includes(ev.kind)) {
       await logActivity({ organizationId: orgId, customerId, type: 'email_event', title: `Email ${ev.kind}${ev.kind === 'opened' ? ' (estimated)' : ''}: ${msg.subject ?? ''}`, body: ev.detail, refType: 'message', refId: String(msg._id) });
     }

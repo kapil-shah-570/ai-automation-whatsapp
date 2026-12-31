@@ -23,5 +23,5 @@ export const NAV: NavItem[] = [
 /** Admin screens that live in the main app (they were taken out of its user menu). Shown at the bottom of the admin menu. */
 export const MAIN_APP_LINKS: { path: string; label: string; icon: LucideIcon }[] = [
   { path: '/team', label: 'Team & invitations', icon: UserPlus },
-  { path: '/audit-logs', label: 'Audit log', icon: ScrollText },
+  { path: '/audit-logs', label: 'Audit logs', icon: ScrollText },
 ];

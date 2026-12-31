@@ -7,6 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 import { ArrowLeft, ArrowRight, Building2, Mail, MailCheck, RotateCw, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { GoogleButton } from '@/components/auth/google-button';
+import { PendingApproval } from '@/components/auth/pending-approval';
 import { Button, Field, PasswordInput } from '@/components/ui';
 import { ApiError, api, errorMessage } from '@/lib/api-client';
 import { guessDialCountry } from '@/lib/dial-codes';
@@ -14,7 +15,7 @@ import { startSession } from '@/lib/auth';
 import { useSkipIfSignedIn } from '@/hooks/use-skip-if-signed-in';
 import { cn } from '@/lib/utils';
 import { registerSchema } from '@/schemas/auth';
-import type { User } from '@/types/api';
+import type { SignupResult } from '@/types/api';
 import { IconInput } from './_components/icon-input';
 import { PhoneField } from './_components/phone-field';
 import { PasswordStrength } from './_components/password-strength';
@@ -22,7 +23,7 @@ import { CodeInput } from './_components/code-input';
 
 type Form = z.infer<typeof registerSchema>;
 interface Pending { signupToken: string; email: string; codeExpiresAt: string; resendAfterSec: number }
-type Step = 'details' | 'code' | 'done';
+type Step = 'details' | 'code' | 'done' | 'waiting';
 
 const Alert = ({ children, tone = 'error' }: { children: React.ReactNode; tone?: 'error' | 'success' }) => (
   <p
@@ -38,13 +39,14 @@ const Alert = ({ children, tone = 'error' }: { children: React.ReactNode; tone?:
 
 function Stepper({ step }: { step: Step }) {
   const at = step === 'details' ? 0 : 1;
+  const finished = step === 'done' || step === 'waiting';
   const items = ['Your details', 'Verify email'];
   return (
     <div className="mb-6">
       <ol className="flex items-center gap-3 text-xs font-medium">
         {items.map((label, i) => {
-          const done = i < at || step === 'done';
-          const current = i === at && step !== 'done';
+          const done = i < at || finished;
+          const current = i === at && !finished;
           return (
             <li key={label} className="flex flex-1 items-center gap-2">
               <span
@@ -79,7 +81,8 @@ export default function RegisterPage() {
       {/* The key restarts the slide animation on each step change. */}
       <div key={step} className={back ? 'animate-step-back' : 'animate-step-in'}>
         {step === 'details' && <DetailsStep defaults={details} onSent={(p, v) => { setDetails(v); setPending(p); go('code'); }} />}
-        {step === 'code' && pending && <CodeStep pending={pending} onPending={setPending} onBack={() => go('details', true)} onDone={() => go('done')} />}
+        {step === 'code' && pending && <CodeStep pending={pending} onPending={setPending} onBack={() => go('details', true)} onDone={() => go('done')} onWaiting={() => go('waiting')} />}
+        {step === 'waiting' && <PendingApproval email={pending?.email} />}
         {step === 'done' && <DoneStep name={details?.fullName} />}
       </div>
     </div>
@@ -163,7 +166,7 @@ function DetailsStep({ defaults, onSent }: { defaults: Form | null; onSent: (p: 
   );
 }
 
-function CodeStep({ pending, onPending, onBack, onDone }: { pending: Pending; onPending: (p: Pending) => void; onBack: () => void; onDone: () => void }) {
+function CodeStep({ pending, onPending, onBack, onDone, onWaiting }: { pending: Pending; onPending: (p: Pending) => void; onBack: () => void; onDone: () => void; onWaiting: () => void }) {
   const router = useRouter();
   const [code, setCode] = useState('      ');
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +190,8 @@ function CodeStep({ pending, onPending, onBack, onDone }: { pending: Pending; on
     setError(null);
     setVerifying(true);
     try {
-      const session = await api.post<{ accessToken: string; user: User }>('/auth/register/verify', { signupToken: pending.signupToken, code: value });
+      const session = await api.post<SignupResult>('/auth/register/verify', { signupToken: pending.signupToken, code: value });
+      if ('pendingApproval' in session) return onWaiting();
       await startSession(session);
       onDone();
       // A moment for the success animation, then into the app.

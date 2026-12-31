@@ -4,8 +4,10 @@ export interface PendingEscalation { conversationId: string; channel: 'whatsapp'
 export interface ApiEnvelope<T> { success: boolean; data?: T; meta?: PageMeta; error?: { code: string; message: string; details?: unknown } }
 
 export type Role = 'super_admin' | 'org_admin' | 'marketing_manager' | 'support_agent' | 'employee' | 'viewer';
+/** pending = signed up, waiting for an admin; rejected = an admin said no. */
+export type UserStatus = 'active' | 'disabled' | 'pending' | 'rejected';
 export interface User {
-  id: string; organizationId: string; email: string; fullName: string; role: Role; status: 'active' | 'disabled';
+  id: string; organizationId: string; email: string; fullName: string; role: Role; status: UserStatus;
   emailVerified: boolean; phone?: string; jobTitle?: string; lastLoginAt?: string; createdAt: string;
   notificationPreferences?: { inApp: boolean; email: boolean; categories: Record<string, boolean> };
 }
@@ -22,11 +24,17 @@ export interface Me {
   organization: { id: string; name: string; slug: string; settings: OrgSettings };
   permissions: string[];
   multiTenant: boolean;
+  /** The .env admin or a super admin: accepts signups and sees every organization. */
+  platformOwner?: boolean;
 }
+/** After signup: a session, or no session because an admin must accept the account first. */
+export type SignupResult = { accessToken: string; user: User } | { pendingApproval: true; email: string };
 
 export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'proposal' | 'customer' | 'lost';
 export type ConsentStatus = 'opted_in' | 'opted_out' | 'unknown';
 export interface ConsentChannel { status: ConsentStatus; updatedAt?: string; source?: string; note?: string }
+/** Does this contact's email address work? Proven only when "verified". */
+export interface EmailCheck { status: 'verified' | 'ok' | 'risky' | 'bad' | 'unknown'; reason?: string; suggestion?: string; checkedAt?: string }
 export interface Customer {
   _id: string; fullName: string; phone?: string; email?: string; companyName?: string;
   address?: { line1?: string; line2?: string; city?: string; state?: string; postalCode?: string };
@@ -35,7 +43,7 @@ export interface Customer {
   consent: { whatsapp: ConsentChannel; email: ConsentChannel; sms: ConsentChannel };
   preferredLanguage?: string; communicationPreferences?: { preferredChannel: string; doNotContact: boolean };
   customFields?: Record<string, string | number | boolean>; lastActivityAt?: string; lastContactedAt?: string; lastInboundAt?: string;
-  archivedAt?: string; createdAt: string;
+  archivedAt?: string; createdAt: string; emailCheck?: EmailCheck;
 }
 export interface Activity { _id: string; type: string; title: string; body?: string; actorId?: { fullName: string } | null; metadata?: Record<string, unknown>; createdAt: string }
 export interface Task { _id: string; title: string; description?: string; type: string; dueAt?: string; status: 'open' | 'done' | 'cancelled'; customerId?: { _id: string; fullName: string } | null; assignedTo?: { _id: string; fullName: string } | null; createdAt: string }
@@ -89,11 +97,12 @@ export interface TemplateDeleteResult { deleted: true; removedFromWhatsApp: bool
 
 export interface WaTemplate { _id: string; name: string; language: string; category: string; status: string; /** instant: no review, ready at once, for 24-hour replies. */ source?: 'meta' | 'instant'; components: { type: string; text?: string; format?: string; buttons?: { type: string; text: string; url?: string }[] }[]; bodyVariableCount: number; rejectedReason?: string; lastSyncedAt?: string; providerId?: string; createdBy?: { _id: string; fullName: string } | null; canEdit?: boolean }
 export interface EmailAccount { id: string; provider: string; accountKey: string; status: string; fromEmail?: string; lastError?: string; webhookUrl: string | null; isDefault?: boolean; personal?: boolean }
-export interface EmailTemplate { _id: string; name: string; subject: string; html: string; text?: string; source?: string; design?: 'letter' | 'branded'; banner?: { title?: string; subtitle?: string; imageUrl?: string }; preheader?: string; category: 'marketing' | 'transactional' | 'follow_up'; updatedAt: string; createdBy?: { _id: string; fullName: string } | null; canEdit?: boolean }
+export interface EmailTemplate { _id: string; name: string; subject: string; html: string; text?: string; source?: string; design?: 'letter' | 'branded'; banner?: { title?: string; subtitle?: string; imageUrl?: string }; colors?: { main?: string; text?: string; background?: string }; preheader?: string; category: 'marketing' | 'transactional' | 'follow_up'; updatedAt: string; createdBy?: { _id: string; fullName: string } | null; canEdit?: boolean }
 export interface Suppression { _id: string; channel: 'email' | 'whatsapp'; value: string; reason: string; note?: string; createdAt: string }
 export type CampaignStatus = 'draft' | 'pending_approval' | 'changes_requested' | 'rejected' | 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
-export type CampaignAudience = { type: 'all' } | { type: 'segment'; segmentId: string } | { type: 'rules'; rules: RuleSet } | { type: 'customers'; customerIds: string[] } | { type: 'file'; importIds: string[]; sentBefore?: 'yes' | 'no' };
-export interface CampaignStats { targeted: number; queued: number; blocked: number; cancelled?: number; sent: number; delivered: number; read: number; failed: number; updatedAt?: string }
+/** skipRisky: emails also skip addresses that may come back (dead ones are always skipped). */
+export type CampaignAudience = { skipRisky?: boolean } & ({ type: 'all' } | { type: 'segment'; segmentId: string } | { type: 'rules'; rules: RuleSet } | { type: 'customers'; customerIds: string[] } | { type: 'file'; importIds: string[]; sentBefore?: 'yes' | 'no' });
+export interface CampaignStats { targeted: number; queued: number; blocked: number; cancelled?: number; sent: number; delivered: number; read: number; failed: number; returned?: number; badEmail?: number; updatedAt?: string }
 export interface Campaign {
   _id: string; organizationId: string; name: string; description?: string; channel: 'whatsapp' | 'email'; status: CampaignStatus; audience: CampaignAudience;
   content: { whatsapp?: unknown; email?: { subject?: string; html?: string; text?: string; templateId?: string } };
@@ -117,8 +126,8 @@ export interface AiProviders {
   available: { provider: AiProviderId; source: 'integration' | 'platform' }[];
   relearn: { knowledge: number; trained: number; model: string };
 }
-export interface ChatMemoryOverview { enabled: boolean; total: number; embedded: number; max: number; learning: boolean; lastRunAt: string | null; error: string | null }
-export interface ChatMemoryItem { _id: string; channel: 'whatsapp' | 'email'; question: string; answer: string; answeredBy?: { fullName: string } | null; answeredAt: string; used: number }
+export interface ChatMemoryOverview { enabled: boolean; total: number; embedded: number; fromTeam: number; fromAi: number; /** Messages saved, sent and received. */ messages: number; learning: boolean; lastRunAt: string | null; error: string | null }
+export interface ChatMemoryItem { _id: string; channel: 'whatsapp' | 'email'; question: string; answer: string; answeredBy?: { fullName: string } | null; answeredAt: string; used: number; learnedFrom?: 'team' | 'ai' }
 export interface AiAnswer { interactionId: string; reply: string; intent: string; confidence: number; retrievalScore: number; escalate: boolean; escalationReason?: string; sources: AiSource[]; latencyMs: number; analysis?: MessageAnalysis }
 export interface AiInteraction { _id: string; kind: string; input?: string; output?: string; intent?: string; confidence?: number; sources: AiSource[]; escalated?: boolean; escalationReason?: string; action?: string; model?: string; latencyMs?: number; feedback?: { rating: 'up' | 'down' }; error?: string; customerId?: { fullName: string } | null; conversationId?: string; createdAt: string }
 export interface AiStats { days: number; interactions: number; autoSent: number; escalated: number; errors: number; escalationRate: number; avgConfidence: number | null; avgLatencyMs: number | null; tokens: { prompt: number; completion: number; embedding: number }; feedback: { up: number; down: number }; topIntents: { _id: string; n: number }[] }
@@ -199,4 +208,12 @@ export interface HistoryMessage {
   waitsUntil?: string;
 }
 /** GET /messaging/history/counts */
+/** One person on one channel, with where things stand. */
+export type PeopleShow = 'needs_reply' | 'replied' | 'no_reply' | 'waiting' | 'problem';
+export interface HistoryPerson {
+  id: string; channel: 'whatsapp' | 'email'; conversationId: string; customer: { _id: string; fullName: string; phone?: string; email?: string } | null;
+  sent: number; received: number; waiting: number; notSent: number; lastAt: string; lastSentAt?: string | null; lastReceivedAt?: string | null;
+  needs_reply: boolean; replied: boolean; no_reply: boolean; problem: boolean;
+  last: { direction: 'inbound' | 'outbound'; status: string; source: string; error?: string; text: string } | null;
+}
 export interface HistoryCounts { all: number; done: number; pending: number; problem: number }

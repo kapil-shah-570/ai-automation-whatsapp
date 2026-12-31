@@ -17,7 +17,7 @@ export function PostsTab({ onOpen }: { onOpen: (id: string) => void }) {
   ];
   return (
     <Card>
-      <div className="flex flex-wrap gap-2 border-b border-default p-4">
+      <div className="flex flex-wrap gap-2 border-b border-default p-4 max-sm:[&>select]:w-[calc(50%-0.375rem)]">
         <Select className="w-48" aria-label="Status" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value })}><option value="">All statuses</option>{['draft', 'pending_approval', 'scheduled', 'publishing', 'published', 'partially_published', 'failed', 'cancelled', 'rejected'].map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}</Select>
         <Select className="w-40" aria-label="Platform" value={String(list.params.provider ?? '')} onChange={(e) => list.set({ provider: e.target.value })}><option value="">All platforms</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="linkedin">LinkedIn</option><option value="tiktok">TikTok</option></Select>
       </div>

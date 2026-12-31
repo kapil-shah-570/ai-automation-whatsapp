@@ -9,7 +9,7 @@ import { CustomerModel } from '../../customers/customer.model';
 import { logActivity } from '../../customers/activity.service';
 import { getIntegration, logIntegration, markIntegrationError } from '../../integrations/integrations.service';
 import { IntegrationModel } from '../../integrations/integration.model';
-import { isSuppressed } from '../../suppressions/suppression.model';
+import { isSuppressed, suppress } from '../../suppressions/suppression.model';
 import { resolveEmailAccount } from './sender';
 import { EMAIL_SENDERS, EmailProviderError } from '../providers/email.providers';
 import { mailboxSend } from '../providers/mailbox';
@@ -23,6 +23,10 @@ import { dailyCapFor } from './deliverability';
 import { campaignStop, cancelQueued } from '../../campaigns/campaign-hold';
 import { logger } from '../../../common/logger';
 import { bus } from '../../../events/bus';
+import { isBadRecipient } from '../health/email-check';
+import { checkContact, markBad } from '../health/contact-check.service';
+import { withOpenPicture } from '../health/open-tracking';
+import { withFooter } from '../footer/email-footer.service';
 import { pushBackSender, reserveSendSlot, sendRateFor } from './send-rate';
 
 /** Signed, non-expiring unsubscribe token: base64url(org.customer).hmac */
@@ -50,6 +54,8 @@ export interface SendEmailInput {
   source: 'agent' | 'ai' | 'campaign' | 'workflow' | 'system' | 'api'; purpose?: Purpose;
   provider?: string; accountKey?: string; sentBy?: string; campaignId?: string; workflowRunId?: string; idempotencyKey?: string;
   throwIfBlocked?: boolean; delayMs?: number;
+  /** Also leave out addresses that look risky (typing mistakes, full mailboxes…). */
+  skipRisky?: boolean;
   /** Threading headers for replies (In-Reply-To / References). */
   headers?: Record<string, string>;
 }
@@ -74,6 +80,12 @@ export const queueEmail = async (input: SendEmailInput) => {
   const purpose = input.purpose ?? (['campaign', 'workflow'].includes(input.source) ? 'marketing' : 'service');
   let elig = await checkEmailEligibility(orgId, customer, { purpose });
   if (elig.ok && (await isSuppressed(orgId, 'email', customer.email))) elig = { ok: false, code: 'SUPPRESSED', reason: 'Address is on the suppression list' };
+  if (elig.ok) {
+    // Bulk mail to someone whose address was never checked: look first, a wrong address harms the sender's name.
+    const check = customer.emailCheck?.status ? customer.emailCheck : BULK_SOURCES.includes(input.source) ? await checkContact(orgId, input.customerId) : undefined;
+    if (check?.status === 'bad') elig = { ok: false, code: 'BAD_EMAIL', reason: `This email address does not work: ${check.reason ?? ''}` };
+    else if (check?.status === 'risky' && input.skipRisky) elig = { ok: false, code: 'RISKY_EMAIL', reason: `Skipped, risky email address: ${check.reason ?? ''}` };
+  }
   if (!elig.ok && input.throwIfBlocked) throw Unprocessable(elig.reason!, { code: elig.code });
   const account = await resolveEmailAccount(orgId, input.provider, input.accountKey);
   const vars = { ...customerTemplateVars(customer as never), unsubscribeUrl: unsubscribeUrl(orgId, input.customerId) };
@@ -164,6 +176,12 @@ type SendJobData = { organizationId: string; messageId: string; slotAt?: number;
 const delayJob = (job: Job<SendJobData>, token: string | undefined, at: number, patch: Partial<SendJobData> = {}) =>
   delayJobIn(QUEUES.email, `email-${job.data.messageId}`, job, token, at, patch);
 
+/** An email from a business with no footer of its own; marketing mail without an unsubscribe link gets one. */
+const withoutFooter = (body: string, text: string | undefined, unsub?: string) => {
+  const html = unsub && !body.includes(unsub) ? `${body}<p style="font-size:12px;color:#888;margin-top:24px">You received this because you subscribed. <a href="${escapeHtml(unsub)}">Unsubscribe</a></p>` : body;
+  return { html, text: text ?? htmlToText(html) };
+};
+
 export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
   const msg = await MessageModel.findOne({ _id: job.data.messageId, organizationId: job.data.organizationId });
   if (!msg || msg.status !== 'queued') return { skipped: msg?.status ?? 'missing' };
@@ -171,9 +189,16 @@ export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
   if (stop === 'paused') return { held: 'campaign_paused' };
   if (stop === 'cancelled') { await cancelQueued(msg._id); return { cancelled: true }; }
   const orgId = job.data.organizationId;
-  const customer = await CustomerModel.findById(msg.customerId).select('email consent').lean();
+  const customer = await CustomerModel.findById(msg.customerId).select('email consent emailCheck').lean();
   if (!customer?.email || customer.consent?.email?.status === 'opted_out' || (await isSuppressed(orgId, 'email', customer.email))) {
     msg.set({ status: 'blocked', error: { code: 'OPTED_OUT', message: 'Recipient unsubscribed or suppressed before delivery' } });
+    msg.statusHistory.push({ status: 'blocked', at: new Date() });
+    await msg.save();
+    return { blocked: true };
+  }
+  // Found out while it was waiting in the line.
+  if (customer.emailCheck?.status === 'bad') {
+    msg.set({ status: 'blocked', error: { code: 'BAD_EMAIL', message: `This email address does not work: ${customer.emailCheck.reason ?? ''}` } });
     msg.statusHistory.push({ status: 'blocked', at: new Date() });
     await msg.save();
     return { blocked: true };
@@ -192,6 +217,13 @@ export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
   const isMarketing = meta.purpose === 'marketing';
   // Daily cap / warm-up applies to bulk mail only; a reply to a customer is never held back.
   const isBulk = !isThreadReply && BULK_SOURCES.includes(String(msg.source));
+
+  // The business's own footer. Without one the email is sent as written (marketing still gets an unsubscribe line).
+  const plain = msg.body!;
+  const mail = (await withFooter(orgId, { html: plain, text: meta.text ?? htmlToText(plain) }, { marketing: isMarketing, unsubscribeUrl: unsub, reply: isThreadReply }))
+    ?? withoutFooter(plain, meta.text, isMarketing ? unsub : undefined);
+
+  if (isBulk) mail.html = await withOpenPicture(orgId, String(msg._id), mail.html);
 
   // Pace bulk mail to what this sender's provider accepts. Each email books its own future slot, so many waiting
   // emails leave one after another instead of all retrying at the same moment. Replies and one-off emails are not
@@ -214,13 +246,12 @@ export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
       return { deferredUntil: until };
     }
   }
-  const html = isMarketing && !msg.body!.includes(unsub) ? `${msg.body}<p style="font-size:12px;color:#888;margin-top:24px">You received this because you subscribed. <a href="${escapeHtml(unsub)}">Unsubscribe</a></p>` : msg.body!;
   let sent: { providerMessageId?: string | null };
   try {
     const send = meta.provider === 'mailbox' ? (mailboxSend as never as (typeof EMAIL_SENDERS)[string]) : EMAIL_SENDERS[meta.provider]!;
     sent = await send(integ.credentials, cfg as Record<string, string>, {
-      from: cfg.fromName ? `"${cfg.fromName.replace(/"/g, '')}" <${fromEmail}>` : fromEmail, to: customer.email, subject: msg.subject ?? '', html,
-      text: meta.text ?? htmlToText(html), replyTo: cfg.replyTo || undefined,
+      from: cfg.fromName ? `"${cfg.fromName.replace(/"/g, '')}" <${fromEmail}>` : fromEmail, to: customer.email, subject: msg.subject ?? '', html: mail.html,
+      text: mail.text, replyTo: cfg.replyTo || undefined,
       headers: outgoingHeaders({ messageId: String(msg._id), unsubscribeUrl: unsub, bulk: isBulk || isMarketing, threadHeaders: meta.headers }),
     });
   } catch (err) {
@@ -250,7 +281,13 @@ export const deliverEmail = async (job: Job<SendJobData>, token?: string) => {
     }
     const final = !e.retryable || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     if (final) {
-      msg.set({ status: 'failed', error: { code: 'PROVIDER', message: e.message }, failedAt: new Date() });
+      // Refused at once because the person does not exist: the same as an email that came back.
+      const bad = !e.authError && isBadRecipient(e.message);
+      if (bad) {
+        await suppress(orgId, 'email', customer.email, 'hard_bounce', e.message);
+        await markBad(orgId, customer.email, e.message);
+      }
+      msg.set({ status: 'failed', error: { code: bad ? 'BOUNCED' : 'PROVIDER', message: e.message }, failedAt: new Date() });
       msg.statusHistory.push({ status: 'failed', at: new Date() });
       await msg.save();
       if (!e.retryable) throw new UnrecoverableError(e.message);

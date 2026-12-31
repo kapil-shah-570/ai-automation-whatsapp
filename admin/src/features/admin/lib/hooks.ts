@@ -17,6 +17,9 @@ export const useAccount = (id: string) => useQuery({ queryKey: ['admin-account',
 export const useAccountWork = (id: string, q: { from: string; to: string; period: WorkPeriod }) =>
   useQuery({ queryKey: ['admin-account-work', id, q], queryFn: () => api.get<AccountWork>(`/admin/accounts/${id}/work${toQuery({ ...q })}`), placeholderData: keepPreviousData });
 
+/** How many signups wait for the platform owner. */
+export const useWaitingSignups = (enabled: boolean) => useQuery({ queryKey: ['admin-signups', 'waiting'], queryFn: async () => (await api.list('/admin/signups?status=pending&limit=1')).meta.total, enabled, refetchInterval: 60_000 });
+
 /** Who is working: refreshed every minute so "online now" stays current. */
 export const usePresence = (days = 30) => useQuery({ queryKey: ['admin-presence', days], queryFn: () => api.get<Presence>(`/admin/presence?days=${days}`), refetchInterval: 60_000 });
 export const useDataInventory = () => useQuery({ queryKey: ['admin-data'], queryFn: () => api.get<DataInventory>('/admin/data') });

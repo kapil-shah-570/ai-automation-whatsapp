@@ -20,6 +20,8 @@ const GOOGLE_ERRORS: Record<string, string> = {
   expired: 'Google sign-in took too long. Please try again.',
   not_configured: 'Google sign-in is not available right now.',
   unverified: 'Google has not verified this email address yet.',
+  pending: 'Your account is waiting for an administrator to accept it. We will email you when it is ready.',
+  rejected: 'Your signup was not accepted. Contact the administrator if you think this is a mistake.',
   disabled: 'This account has been disabled.',
   closed: 'Public registration is closed. Ask an administrator for an invitation.',
   invited: 'You have been invited to a team. Open the link in your invitation email to join.',

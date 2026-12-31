@@ -32,7 +32,7 @@ export function SuppressionsTab() {
         {can('campaigns:write') && <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add</Button>}
       </div>
       <Card>
-        <div className="flex gap-2 border-b border-default p-4">
+        <div className="flex flex-wrap gap-2 border-b border-default p-4">
           <Input className="w-56" placeholder="Search…" onChange={(e) => list.set({ search: e.target.value })} aria-label="Search" />
           <Select className="w-36" aria-label="Channel" value={String(list.params.channel ?? '')} onChange={(e) => list.set({ channel: e.target.value })}><option value="">All channels</option><option value="email">Email</option><option value="whatsapp">WhatsApp</option></Select>
         </div>

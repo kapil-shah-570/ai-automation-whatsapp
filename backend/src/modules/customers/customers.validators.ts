@@ -39,6 +39,8 @@ export const listCustomersQuery = paginationSchema.extend({
   assignedTo: objectId.optional(),
   consentWhatsapp: z.enum(CONSENT_STATUSES).optional(),
   consentEmail: z.enum(CONSENT_STATUSES).optional(),
+  /** How good the email address is; unchecked = has one that was not checked yet. */
+  emailStatus: z.enum(['verified', 'ok', 'risky', 'bad', 'unchecked']).optional(),
   archived: z.enum(['true', 'false', 'all']).default('false'),
   segmentId: objectId.optional(),
   /** Only contacts of one imported file; 'none' = contacts that came from no file. */

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { Button, Checkbox, Field, Input, Modal, Textarea } from '@/components/ui';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
@@ -11,19 +11,23 @@ import { MODE_HINT, MODE_LABEL, type AnswerChannel, type QaDraft, type TrainedAn
 const EMPTY: QaDraft = { question: '', variations: [], answer: '', mode: 'exact', channels: ['whatsapp', 'email'], keywords: [] };
 
 /** Add or edit one question and its answer. `onSave` lets the suggestions tab reuse the same form. */
-export function QaModal({ initial, editing, title, saveLabel, onClose, onSave }: {
-  initial?: Partial<QaDraft>; editing?: TrainedAnswer; title?: string; saveLabel?: string; onClose: () => void; onSave?: (d: QaDraft) => Promise<unknown>;
+export function QaModal({ initial, editing, title, saveLabel, addMore, onClose, onSave }: {
+  initial?: Partial<QaDraft>; editing?: TrainedAnswer; title?: string; saveLabel?: string; /** Offer to add another question right after this one. */ addMore?: boolean; onClose: () => void; onSave?: (d: QaDraft) => Promise<unknown>;
 }) {
   const [d, setD] = useState<QaDraft>({ ...EMPTY, ...(editing ? { question: editing.question, variations: editing.variations, answer: editing.answer, mode: editing.mode, channels: editing.channels, keywords: editing.keywords, category: editing.category } : {}), ...initial });
   const [newVar, setNewVar] = useState('');
   const [aiBusy, setAiBusy] = useState<'variations' | 'answer' | null>(null);
   const [note, setNote] = useState<string>();
+  const another = useRef(false);
+  const questionBox = useRef<HTMLInputElement>(null);
   const set = (p: Partial<QaDraft>) => setD((x) => ({ ...x, ...p }));
   const addVar = (v: string) => { const t = v.trim(); if (t && !d.variations.some((x) => x.toLowerCase() === t.toLowerCase())) set({ variations: [...d.variations, t].slice(0, 30) }); };
 
   const save = useMutationToast((x: QaDraft) => onSave ? onSave(x) : editing ? api.patch(`/trained-answers/${editing._id}`, x) : api.post('/trained-answers', x), {
-    success: editing ? 'Saved' : 'Added. Auto-replies use it right away.', invalidate: [['trained-answers'], ['trained-state'], ['trained-suggestions']], onSuccess: onClose,
+    success: editing ? 'Saved' : 'Added. Auto-replies use it right away.', invalidate: [['trained-answers'], ['trained-state'], ['trained-suggestions']],
+    onSuccess: () => { if (!another.current) return onClose(); setD((x) => ({ ...EMPTY, mode: x.mode, channels: x.channels, category: x.category })); setNewVar(''); setNote(undefined); questionBox.current?.focus(); },
   });
+  const submit = (more: boolean) => { another.current = more; save.mutate({ ...d, keywords: d.keywords.filter(Boolean) }); };
 
   const genVariations = async () => {
     setAiBusy('variations');
@@ -45,10 +49,10 @@ export function QaModal({ initial, editing, title, saveLabel, onClose, onSave }:
 
   return (
     <Modal open onClose={onClose} size="lg" title={title ?? (editing ? 'Edit answer' : 'Teach a question and its answer')} description="When a customer asks this question, or something similar, the auto-reply answers with this."
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!valid} loading={save.isPending} onClick={() => save.mutate({ ...d, keywords: d.keywords.filter(Boolean) })}>{saveLabel ?? (editing ? 'Save' : 'Add')}</Button></>}>
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button>{addMore && <Button variant="outline" disabled={!valid || save.isPending} onClick={() => submit(true)}>Add and write another</Button>}<Button disabled={!valid} loading={save.isPending} onClick={() => submit(false)}>{saveLabel ?? (editing ? 'Save' : 'Add')}</Button></>}>
       <div className="space-y-4">
         <Field label="What the customer asks" required>
-          <Input value={d.question} maxLength={500} placeholder="e.g. What are your opening hours?" onChange={(e) => set({ question: e.target.value })} autoFocus />
+          <Input ref={questionBox} value={d.question} maxLength={500} placeholder="e.g. What are your opening hours?" onChange={(e) => set({ question: e.target.value })} autoFocus />
         </Field>
 
         <Field label="Other ways customers ask it" hint="Short forms, typos, other languages. More wordings mean better matching.">

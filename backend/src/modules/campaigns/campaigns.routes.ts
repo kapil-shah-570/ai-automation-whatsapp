@@ -16,12 +16,14 @@ import { FOLLOW_UP_GROUPS, followUpAudience, previewAudience } from './audience-
 
 const oid = z.string().regex(/^[a-f0-9]{24}$/);
 const idParam = z.object({ id: oid });
+/** Email: also leave out risky addresses (bad ones are always left out). */
+const skipRisky = z.boolean().optional();
 const audienceSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('all') }),
-  z.object({ type: z.literal('segment'), segmentId: oid }),
-  z.object({ type: z.literal('rules'), rules: ruleSetSchema }),
-  z.object({ type: z.literal('customers'), customerIds: z.array(oid).min(1).max(10_000) }),
-  z.object({ type: z.literal('file'), importIds: z.array(oid).min(1).max(100), sentBefore: z.enum(['yes', 'no']).optional() }),
+  z.object({ type: z.literal('all'), skipRisky }),
+  z.object({ type: z.literal('segment'), segmentId: oid, skipRisky }),
+  z.object({ type: z.literal('rules'), rules: ruleSetSchema, skipRisky }),
+  z.object({ type: z.literal('customers'), customerIds: z.array(oid).min(1).max(10_000), skipRisky }),
+  z.object({ type: z.literal('file'), importIds: z.array(oid).min(1).max(100), sentBefore: z.enum(['yes', 'no']).optional(), skipRisky }),
 ]);
 const contentSchema = z.object({
   whatsapp: outboundSchema.optional(),

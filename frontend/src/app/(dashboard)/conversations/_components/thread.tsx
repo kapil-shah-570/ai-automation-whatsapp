@@ -13,7 +13,8 @@ import { usePermission } from '@/lib/permissions';
 import { cn, formatDate, timeAgo } from '@/lib/utils';
 import type { Conversation, Message, User } from '@/types/api';
 import { ChannelIcon } from './channel-icon';
-import { MessageBubble } from './message-bubble';
+import { QaModal } from '../../trained-answers/_components/qa-modal';
+import { emailText, MessageBubble } from './message-bubble';
 import { SENDER_STYLES } from './message-source';
 import { useThreadMessages } from './use-thread-messages';
 
@@ -87,6 +88,14 @@ export function Thread({ id, onBack }: { id: string; onBack: () => void }) {
     if (atBottom.current && unseen) setUnseen(0);
   };
 
+  // "Teach this reply": the answer that was sent, with what the customer asked just before it.
+  const canTeach = can('knowledge:manage');
+  const [teaching, setTeaching] = useState<{ question: string; answer: string; key: string } | null>(null);
+  const teach = useCallback((m: Message) => {
+    const asked = messages.slice(0, messages.findIndex((x) => x._id === m._id)).reverse().find((x) => x.direction === 'inbound' && (x.body || x.media?.transcript));
+    setTeaching({ key: m._id, question: (asked?.body || asked?.media?.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 500), answer: (m.channel === 'email' ? emailText(m.body!) : m.body!).slice(0, 4000) });
+  }, [messages]);
+
   const inbound = messages.filter((m) => m.direction === 'inbound').length;
   useEffect(() => { api.post(`/conversations/${id}/read`).then(() => qc.invalidateQueries({ queryKey: ['conversations'] })).catch(() => undefined); }, [id, inbound, qc]);
 
@@ -114,10 +123,12 @@ export function Thread({ id, onBack }: { id: string; onBack: () => void }) {
   const sendText = () => { if (text.trim() && !send.isPending) send.mutate({ type: 'text', text }); };
   return (
     <>
+      {teaching && <QaModal key={teaching.key} title="Teach this reply" saveLabel="Teach it" initial={{ question: teaching.question, answer: teaching.answer }} onClose={() => setTeaching(null)}
+        onSave={(d) => api.post('/trained-answers', { ...d, source: 'conversation' })} />}
       <header className="flex flex-wrap items-center gap-2 border-b border-default bg-surface px-4 py-2.5">
         <button className="text-sm text-brand-600 md:hidden" onClick={onBack}>← Back</button>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1 basis-3/5 sm:basis-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:flex-nowrap">
             <Link href={`/customers/${c.customerId._id}`} className="flex min-w-0 items-center gap-1 font-semibold hover:underline"><span className="truncate">{c.customerId.fullName}</span><ExternalLink className="h-3 w-3 shrink-0" /></Link>
             <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-px text-[11px] font-medium ring-1 ring-inset', c.mode === 'ai' ? SENDER_STYLES.ai.badge : SENDER_STYLES.human.badge)}>
               {c.mode === 'ai' ? <><Bot className="h-3 w-3" />AI handling</> : <><UserIcon className="h-3 w-3" />Human handling</>}
@@ -161,7 +172,7 @@ export function Thread({ id, onBack }: { id: string; onBack: () => void }) {
                 {(i === 0 || dayKey(m.createdAt) !== dayKey(messages[i - 1]!.createdAt)) && (
                   <div className="my-3 flex justify-center"><span className="rounded-full bg-surface px-3 py-0.5 text-[11px] text-muted shadow-sm">{formatDate(m.createdAt, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
                 )}
-                <div className={lazy ? '[contain-intrinsic-size:auto_84px] [content-visibility:auto]' : undefined}><MessageBubble m={m} /></div>
+                <div className={lazy ? '[contain-intrinsic-size:auto_84px] [content-visibility:auto]' : undefined}><MessageBubble m={m} onTeach={canTeach && m.direction === 'outbound' && (m.source === 'agent' || m.source === 'ai') && m.body ? teach : undefined} /></div>
               </Fragment>
             ))}
           </>}

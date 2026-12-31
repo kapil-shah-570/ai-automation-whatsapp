@@ -17,4 +17,5 @@ const auditLogSchema = new Schema(
 auditLogSchema.index({ organizationId: 1, createdAt: -1 });
 auditLogSchema.index({ organizationId: 1, resourceType: 1, resourceId: 1 });
 auditLogSchema.index({ organizationId: 1, actorId: 1, createdAt: -1 });
+auditLogSchema.index({ createdAt: -1 }); // the platform owner's list across organizations
 export const AuditLogModel = model('AuditLog', auditLogSchema);

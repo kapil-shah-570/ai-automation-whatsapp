@@ -1,6 +1,8 @@
 import { Schema, model, type InferSchemaType } from 'mongoose';
 import { ROLES } from '../permissions/permissions';
 
+export const USER_STATUSES = ['active', 'disabled', 'pending', 'rejected'] as const;
+
 const userSchema = new Schema(
   {
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
@@ -16,7 +18,12 @@ const userSchema = new Schema(
     /** Set only for the .env admin (see env-admin.ts). */
     platformOwner: { type: Boolean },
     role: { type: String, enum: ROLES, default: 'employee' },
-    status: { type: String, enum: ['active', 'disabled'], default: 'active', index: true },
+    /** pending = signed up, waiting for an admin; rejected = an admin said no. Only active accounts can sign in. */
+    status: { type: String, enum: USER_STATUSES, default: 'active', index: true },
+    /** Who accepted or rejected the signup, and when. */
+    decidedAt: Date,
+    decidedByEmail: String,
+    rejectReason: { type: String, maxlength: 300 },
     emailVerified: { type: Boolean, default: false },
     emailVerifyTokenHash: { type: String, select: false },
     passwordResetTokenHash: { type: String, select: false },

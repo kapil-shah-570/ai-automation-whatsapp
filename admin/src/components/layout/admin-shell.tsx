@@ -7,6 +7,7 @@ import { Button } from '@/components/ui';
 import { logout } from '@/lib/auth';
 import { MAIN_APP_URL, mainAppUrl } from '@/lib/main-app';
 import { cn } from '@/lib/utils';
+import { useWaitingSignups } from '@/features/admin/lib/hooks';
 import { useAuthStore } from '@/stores/auth-store';
 import { ADMIN_PERMISSION, MAIN_APP_LINKS, NAV } from '@/config/navigation';
 
@@ -14,6 +15,7 @@ export const AdminShell = ({ children }: { children: ReactNode }) => {
   const pathname = usePathname();
   const me = useAuthStore((s) => s.me);
   const isAdmin = !!me?.permissions.includes(ADMIN_PERMISSION);
+  const waiting = useWaitingSignups(!!me?.platformOwner).data ?? 0;
   const nav = NAV.filter((i) => (!i.ownerOnly || me?.user.role === 'super_admin') && (!i.platformOwner || me?.platformOwner));
 
   return (
@@ -39,7 +41,7 @@ export const AdminShell = ({ children }: { children: ReactNode }) => {
         </nav>
         <div className="space-y-1 border-t border-default p-3 text-sm">
           {isAdmin && MAIN_APP_LINKS.map((l) => (
-            <a key={l.path} href={mainAppUrl(l.path)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-muted hover:bg-surface-2 hover:text-default"><l.icon className="h-4 w-4" /> {l.label}</a>
+            <a key={l.path} href={mainAppUrl(l.path)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-muted hover:bg-surface-2 hover:text-default"><l.icon className="h-4 w-4" /> {l.label}{l.path === '/team' && waiting > 0 && <span className="ml-auto rounded-full bg-red-600 px-1.5 text-xs font-medium text-white" title="Signups waiting for you">{waiting}</span>}</a>
           ))}
           <a href={MAIN_APP_URL} className="flex items-center gap-2 rounded-lg px-3 py-2 text-muted hover:bg-surface-2 hover:text-default"><ExternalLink className="h-4 w-4" /> Open main app</a>
           <p className="truncate px-3 pt-1 text-xs text-muted">{me?.user.email}</p>

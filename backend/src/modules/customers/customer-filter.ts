@@ -28,6 +28,7 @@ export const buildCustomerFilter = (orgId: string, q: Partial<ListCustomersQuery
   if (q.assignedTo) and.push({ assignedTo: new Types.ObjectId(q.assignedTo) });
   if (q.consentWhatsapp) and.push({ 'consent.whatsapp.status': q.consentWhatsapp });
   if (q.consentEmail) and.push({ 'consent.email.status': q.consentEmail });
+  if (q.emailStatus) and.push({ email: { $type: 'string' }, 'emailCheck.status': q.emailStatus === 'unchecked' ? { $in: [null, 'unknown'] } : q.emailStatus });
   if (q.createdFrom || q.createdTo) and.push({ createdAt: { ...(q.createdFrom ? { $gte: q.createdFrom } : {}), ...(q.createdTo ? { $lte: q.createdTo } : {}) } });
   const rules = rulesToMongo(segmentRules);
   if (Object.keys(rules).length) and.push(rules);

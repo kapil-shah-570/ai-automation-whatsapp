@@ -1,13 +1,15 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { authenticate, authorize } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import { asyncHandler as h } from '../../common/utils/async-handler';
 import { ok } from '../../common/responses';
-import { audit } from '../audit-logs/audit-logs.service';
+import { audit, recordAudit } from '../audit-logs/audit-logs.service';
 import * as svc from './admin.service';
 import { accountsRouter } from './accounts.routes';
 import * as signups from './signups.service';
+import { acceptSignup, rejectSignup } from '../auth/signup-approval';
+import { USER_STATUSES } from '../users/user.model';
 import * as usage from './usage.service';
 import { SEND_KINDS } from './usage.model';
 import { enqueue, QUEUES } from '../../queue/queues';
@@ -103,11 +105,26 @@ const ownerOnly = h(async (req, _res, next) => {
   if (!req.auth!.platformOwner) throw Forbidden('Only the platform owner can see signups from every organization');
   next();
 });
-adminRouter.get('/signups', ownerOnly, validate({ query: paginationSchema.extend({ method: z.enum(['email', 'google', 'invitation', 'setup', 'unknown']).optional() }) }), h(async (req, res) => {
+adminRouter.get('/signups', ownerOnly, validate({ query: paginationSchema.extend({ method: z.enum(['email', 'google', 'invitation', 'setup', 'unknown']).optional(), status: z.enum(USER_STATUSES).optional() }) }), h(async (req, res) => {
   const r = await signups.listSignups(req.vquery);
   ok(res, r.items, r.meta);
 }));
 adminRouter.get('/signups/:id/activity', ownerOnly, validate({ params: idParam, query: activityQuery }), h(async (req, res) => ok(res, await signups.signupActivity(req.params.id as string, req.vquery))));
+/** Written to the log of the new account's own organization, like every other change to an account. */
+const logDecision = (req: Request, action: string, r: { orgId: string; email: string }, reason?: string) => {
+  req.audited = true;
+  return recordAudit({ orgId: r.orgId, actorId: req.auth!.userId, actorEmail: req.auth!.email, action, resourceType: 'user', resourceId: req.params.id as string, metadata: { email: r.email, ...(reason ? { reason } : {}) }, ip: req.ip, requestId: req.requestId });
+};
+adminRouter.post('/signups/:id/accept', ownerOnly, validate({ params: idParam }), h(async (req, res) => {
+  const r = await acceptSignup(req.auth!, req.params.id as string);
+  await logDecision(req, 'signup.accepted', r);
+  ok(res, { email: r.email, emailDelivered: r.emailDelivered });
+}));
+adminRouter.post('/signups/:id/reject', ownerOnly, validate({ params: idParam, body: z.object({ reason: z.string().trim().max(300).optional() }) }), h(async (req, res) => {
+  const r = await rejectSignup(req.auth!, req.params.id as string, req.body.reason);
+  await logDecision(req, 'signup.rejected', r, req.body.reason);
+  ok(res, { email: r.email, emailDelivered: r.emailDelivered });
+}));
 /** Whole platform (every organization): super admins only. */
 adminRouter.get('/platform', h(async (req, res) => {
   if (req.auth!.role !== 'super_admin') throw Forbidden('Only the platform owner (super admin) can see every organization');

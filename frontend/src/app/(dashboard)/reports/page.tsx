@@ -48,7 +48,7 @@ export default function ReportsPage() {
       <div className="space-y-4">
         <Card>
           <CardHeader title="Export" description="Choose a period, then download now or generate a copy kept for 30 days." actions={
-            <div className="flex items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <Field label="From"><Input type="date" value={range.from} max={range.to} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
               <Field label="To"><Input type="date" value={range.to} min={range.from} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
             </div>

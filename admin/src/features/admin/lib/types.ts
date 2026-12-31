@@ -25,6 +25,8 @@ export interface Signup {
   id: string; fullName: string; email: string; phone?: string; role: Role; status: string; emailVerified: boolean;
   organization: string; method: SignupMethod | null; googleLinked: boolean;
   createdAt: string; lastLoginAt: string | null; lastSeenAt: string | null; online: boolean;
+  /** When an admin accepted or rejected the signup; null for older and invited accounts. */
+  decidedAt: string | null; decidedBy: string | null; rejectReason: string | null;
   did: { connections: number; contacts: number; messages: number; campaigns: number; actions: number; pages: number };
 }
 

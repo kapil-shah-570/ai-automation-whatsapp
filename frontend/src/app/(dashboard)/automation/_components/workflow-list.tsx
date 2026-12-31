@@ -20,7 +20,7 @@ export const WorkflowList = () => {
   ];
   return (
     <Card>
-      <div className="flex flex-wrap gap-2 border-b border-default p-4">
+      <div className="flex flex-wrap gap-2 border-b border-default p-4 max-sm:[&>select]:w-[calc(50%-0.375rem)]">
         <Input className="w-56" placeholder="Search workflows…" aria-label="Search" onChange={(e) => list.set({ search: e.target.value })} />
         <Select className="w-40" aria-label="Status" value={String(list.params.status ?? '')} onChange={(e) => list.set({ status: e.target.value })}>
           <option value="">Not archived</option>{['draft', 'active', 'paused', 'archived'].map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}

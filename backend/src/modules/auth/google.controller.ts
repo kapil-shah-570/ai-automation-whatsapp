@@ -5,7 +5,7 @@ import { AppError, BadRequest } from '../../common/errors';
 import { ok } from '../../common/responses';
 import { logger } from '../../common/logger';
 import * as svc from './auth.service';
-import { client, sendSession, setRefreshCookie } from './auth.controller';
+import { client, sendSignup, setRefreshCookie } from './auth.controller';
 import { googleAuthUrl, googleEnabled, googleProfile, type GoogleProfile } from './google-oauth';
 
 const FLOW_COOKIE = 'aba_g';
@@ -81,5 +81,5 @@ export const googlePending = async (req: Request, res: Response) => {
 export const googleComplete = async (req: Request, res: Response) => {
   const r = await svc.googleSignup(pendingSignup(req), req.body, client(req));
   res.clearCookie(SIGNUP_COOKIE, base);
-  sendSession(res, r, 201);
+  sendSignup(res, r);
 };

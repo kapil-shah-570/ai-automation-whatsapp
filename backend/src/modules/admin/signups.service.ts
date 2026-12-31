@@ -16,10 +16,11 @@ type Count = { _id: unknown; n: number };
 const toMap = (rows: Count[]) => new Map(rows.map((r) => [String(r._id), r.n]));
 
 /** Everyone who made an account, newest first, with what each has and has not done yet. Whole platform. */
-export const listSignups = async (q: { page: number; limit: number; search?: string; method?: string }) => {
+export const listSignups = async (q: { page: number; limit: number; search?: string; method?: string; status?: string }) => {
   const filter: Record<string, unknown> = {};
   // Accounts made before the method was recorded have none.
   if (q.method) filter.signupMethod = q.method === 'unknown' ? null : q.method;
+  if (q.status) filter.status = q.status;
   if (q.search) {
     const rx = new RegExp(escapeRegex(q.search), 'i');
     const orgs = await OrganizationModel.find({ name: rx }).select('_id').limit(200).lean();
@@ -27,9 +28,9 @@ export const listSignups = async (q: { page: number; limit: number; search?: str
   }
   const day = 86400_000;
   const since = (days: number) => UserModel.countDocuments({ createdAt: { $gte: new Date(Date.now() - days * day) } });
-  const [users, total, today, week] = await Promise.all([
+  const [users, total, today, week, pending] = await Promise.all([
     UserModel.find(filter).sort({ createdAt: -1, _id: -1 }).skip(toSkip(q)).limit(q.limit).lean(),
-    UserModel.countDocuments(filter), since(1), since(7),
+    UserModel.countDocuments(filter), since(1), since(7), UserModel.countDocuments({ status: 'pending' }),
   ]);
   const ids = users.map((u) => u._id);
   const orgIds = users.map((u) => u.organizationId);
@@ -52,6 +53,7 @@ export const listSignups = async (q: { page: number; limit: number; search?: str
     const id = String(u._id);
     return {
       id, fullName: u.fullName, email: u.email, phone: u.phone, role: u.role, status: u.status, emailVerified: u.emailVerified,
+      decidedAt: u.decidedAt ?? null, decidedBy: u.decidedByEmail ?? null, rejectReason: u.rejectReason || null,
       organization: names.get(String(u.organizationId)) ?? 'Deleted organization',
       method: u.signupMethod ?? null, googleLinked: !!u.googleId,
       createdAt: u.createdAt, lastLoginAt: u.lastLoginAt ?? null, lastSeenAt: u.lastSeenAt ?? null,
@@ -66,7 +68,7 @@ export const listSignups = async (q: { page: number; limit: number; search?: str
       },
     };
   });
-  return { items, meta: { ...pageMeta(q, total), last24h: today, last7d: week } };
+  return { items, meta: { ...pageMeta(q, total), last24h: today, last7d: week, pending } };
 };
 
 /** One signup's timeline. Other organizations' customers and message texts stay private to them. */

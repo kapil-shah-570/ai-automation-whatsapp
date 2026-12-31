@@ -22,13 +22,15 @@ export function ChatLearningCard({ ai, editable, canTeach, save }: { ai: AiSetti
 
   return (
     <Card>
-      <CardHeader title="Learn from your team's chats" description="The AI studies how your team answered customers on WhatsApp and email, and answers new questions the same way." />
+      <CardHeader title="Learn from all your chats" description="The AI studies the answers sent to customers on WhatsApp and email, and uses them for new questions." />
       <CardBody className="space-y-4">
-        <Switch checked={on} disabled={!editable} onChange={(v) => save({ learnFromChats: v })} label="Learn from past replies" description="Every hour it reads new replies your team wrote. Names, emails and phone numbers are hidden. Your trained answers and knowledge always come first." />
+        <Switch checked={on} disabled={!editable} onChange={(v) => save({ learnFromChats: v })} label="Learn from past replies" description="It learns a few minutes after your team replies. The AI's own good answers are added after a day, if nobody had to correct them. Names, emails and phone numbers are hidden. Your trained answers and knowledge always come first." />
         {d && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <GraduationCap className="h-5 w-5 text-brand-600" />
             <Badge tone={d.total ? 'green' : 'gray'}>{formatNumber(d.total)} replies learned</Badge>
+            {d.total > 0 && <span className="text-xs text-muted">{formatNumber(d.fromTeam)} from your team · {formatNumber(d.fromAi)} from the AI</span>}
+            <span className="text-xs text-muted">{formatNumber(d.messages)} messages saved, none are removed automatically</span>
             {d.learning ? <Badge tone="blue">Learning…</Badge> : d.lastRunAt && <span className="text-xs text-muted">Last checked {timeAgo(d.lastRunAt)}</span>}
             {d.error && <span className="text-xs text-red-600">Last run failed: {d.error}</span>}
           </div>
@@ -41,7 +43,7 @@ export function ChatLearningCard({ ai, editable, canTeach, save }: { ai: AiSetti
       </CardBody>
       {open && <LearnedRepliesModal open onClose={() => setOpen(false)} canDelete={canTeach} />}
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={() => forget.mutate()} loading={forget.isPending} danger
-        title="Forget everything learned from chats?" message="The AI stops using your team's past replies. It learns again from new replies (if learning is on)." confirmLabel="Forget all" />
+        title="Forget everything learned from chats?" message="The AI stops using past replies. Your messages stay saved. It learns again from new replies (if learning is on)." confirmLabel="Forget all" />
     </Card>
   );
 }

@@ -3,7 +3,7 @@ export interface ApiEnvelope<T> { success: boolean; data?: T; meta?: PageMeta; e
 
 export type Role = 'super_admin' | 'org_admin' | 'marketing_manager' | 'support_agent' | 'employee' | 'viewer';
 export interface User {
-  id: string; organizationId: string; email: string; fullName: string; role: Role; status: 'active' | 'disabled';
+  id: string; organizationId: string; email: string; fullName: string; role: Role; status: 'active' | 'disabled' | 'pending' | 'rejected';
   emailVerified: boolean; phone?: string; jobTitle?: string; lastLoginAt?: string; createdAt: string;
 }
 export interface Me {

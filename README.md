@@ -24,9 +24,13 @@ cp backend/.env.example backend/.env        # then set JWT_*_SECRET and ENCRYPTI
 cp frontend/.env.example frontend/.env.local
 npm run services:up                         # MongoDB + Redis via Docker (or use local installs)
 
+npm run dev            # everything at once: main app :3000, admin :3001, API :4000. Ctrl+C stops all
+
+# or each one in its own terminal
 npm run dev:backend    # API on :4000, Swagger UI at http://localhost:4000/api/docs
 npm run dev:worker     # BullMQ workers (imports, messaging, campaigns, AI, social, workflows, reports…)
 npm run dev:frontend   # UI on http://localhost:3000
+npm run dev:admin      # admin on http://localhost:3001
 ```
 Alternatively, set `RUN_WORKERS_IN_API=true` to run the workers inside the API process. This is meant for development only.
 
@@ -46,6 +50,15 @@ The button is always on the login and signup pages, but works only after you add
 3. Put the ID and secret in `backend/.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart the API.
 
 New people still give their organization name and mobile number. An existing account is linked by email only for Gmail and Google Workspace addresses.
+
+### Accepting signups
+- Someone who signs up (email or Google) cannot sign in until the platform owner accepts them. The owner is the `ADMIN_EMAIL` account from `backend/.env`, or a super admin. They get a notification and an email.
+- Accept or reject in **Team & invitations → Signup requests** (main app, linked from the admin menu) or on the admin app's **Signups** page. The person is emailed either way; a rejected signup can still be accepted later.
+- People invited by an admin, and accounts made before this existed, are not held up. If no platform owner exists, signups start working at once.
+- `SIGNUP_APPROVAL=false` in `backend/.env` turns this off.
+
+### Audit logs
+**Audit logs** (main app, linked from the admin menu) lists each person with their sign-ins, actions and failed attempts; choosing one opens only their records. Filter by kind, result and days, or download a CSV (up to 10 000 rows). Organization admins see their own organization. The platform owner sees all, without the details of other organizations' entries.
 
 ### Signups and activity records
 - The admin app's **Signups** page lists every account on the platform, how it was made, and what the person has and has not done. Only the `ADMIN_EMAIL` account from `backend/.env` (and super admins) can open it. Customer names and message texts of other organizations are left out.
@@ -118,6 +131,34 @@ Meta delivers customer messages, delivery updates and template reviews to one ad
   - **Sent to WhatsApp for review:** needed to message people first or after 24 hours (campaigns, reminders). Meta reviews every new or edited one, usually within minutes, and no app can skip that. The status leaves "Pending" on its own, through Meta's `message_template_status_update` webhook (subscribe to that field in the Meta app) and a check every 5 minutes. Meta lets an approved template be edited at most once a day and 10 times a month.
 - **Deleting never fails.** A template is always deleted in the app. If WhatsApp rejects the access token, its copy in WhatsApp Manager may remain and the app says so.
 - **Edit and delete your own.** The person who made a template can edit and delete it; organization admins can edit and delete any. Everyone else can see and use them. Campaigns already created keep their own copy of the content.
+
+## Email footer
+
+Menu: **Email → Footer** (admins). Design one footer, Simple or Branding, with a live preview. Upload a logo for it (PNG or JPG): it sits on the opposite side of the text, or on top when centered. Each website gets its own line.
+
+- It is added when an email is sent: campaigns, single emails, workflows, tests and, if switched on, replies. Until a footer is saved, emails go out as before.
+- Uploaded logos are stored in the database and loaded by mail programs from `API_PUBLIC_URL`, so they show in received emails only when that is a public address (not localhost).
+- It is not saved into messages or templates, so the inbox, chat learning and templates keep only the written words, and a change applies to every email sent after it (also emails already waiting).
+- **Colours.** Each branded email can have its own main, text and background colour, and the footer its own band and text colour. Nothing picked = the brand colour (Settings → Brand).
+- On "Branded design" emails it replaces the built-in footer. Marketing emails always keep one unsubscribe link.
+- Account emails from the platform itself (sign-in codes, invitations) do not carry it.
+
+## Working email addresses and delivery
+
+Menu: **Email → Delivery**. Every contact's address is checked by itself (new, imported or changed), without sending anything.
+
+| Result | Meaning | Bulk emails |
+| --- | --- | --- |
+| Verified | An email arrived there, or they wrote to you | Sent |
+| Looks good | The domain receives emails; the mailbox itself is not proven | Sent |
+| Risky | Typing mistake, throw-away address or no mail server | Sent, or skipped with "Also skip risky addresses" |
+| Not working | An email came back before, or the domain does not exist | Always skipped |
+
+- No tool can prove a mailbox exists without an email arriving there. The app does not probe mail servers, because that gets senders blocked.
+- Returned emails are seen for Resend and Amazon SES through their webhook, and for Gmail, Microsoft and SMTP senders when the same address is also connected as the Support inbox. The page names senders where this is missing.
+- "See when bulk emails are opened" is off by default. It needs a public `API_PUBLIC_URL`.
+- An address that came back also goes on the suppression list. Removing it there makes the app check it again.
+- `EMAIL_CHECK_DNS=false` switches off the domain lookups.
 
 ## Trained answers (auto-reply training)
 

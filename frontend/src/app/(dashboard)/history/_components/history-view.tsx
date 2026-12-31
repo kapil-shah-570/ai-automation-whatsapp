@@ -10,7 +10,7 @@ export function HistoryView() {
   const get = (k: string) => sp.get(k) ?? undefined;
   return (
     <RequirePermission permission="conversations:read">
-      <PageHeader title="Message history" description="Every WhatsApp and email message: who, what, when, and whether it arrived. Hover a status to see what it means." />
+      <PageHeader title="Message history" description="See who needs your reply, who answered, and what is still waiting. Every WhatsApp and email message is kept here." />
       <MessageLog initial={{ status: get('status'), campaignId: get('campaign'), channel: get('channel'), importId: get('file') }} />
     </RequirePermission>
   );

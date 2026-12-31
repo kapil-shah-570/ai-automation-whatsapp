@@ -8,6 +8,8 @@
  * WhatsApp's own marks also work everywhere: *bold*, _italic_, ~strikethrough~.
  */
 
+import { isHexColor, luminance } from './color';
+
 const URL_RE = /\bhttps?:\/\/[^\s<>()[\]"']+[^\s<>()[\]"'.,;:!?]/gi;
 const MD_IMAGE = /!\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)/g;
 const MD_LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
@@ -104,6 +106,8 @@ export const toPlainText = (text: string) =>
 export interface EmailLook {
   /** Brand colour for buttons, links and the banner (#rrggbb). */
   color?: string;
+  /** Text on the banner and buttons, and the page behind the email. Not set: chosen to suit / light grey. */
+  textColor?: string; background?: string;
   /** Business name and logo shown at the top; website shown at the bottom. */
   brandName?: string; logoUrl?: string; website?: string;
   /** A coloured banner at the top with a big title (marketing emails). */
@@ -114,12 +118,20 @@ export interface EmailLook {
   unsubscribe?: boolean;
 }
 
-const safeColor = (c?: string) => (c && /^#[0-9a-f]{6}$/i.test(c) ? c : '#1a5fd0');
+const safeColor = (c?: string) => (isHexColor(c) ? c : '#1a5fd0');
+
+/** main: buttons and banner. on: text on them. link: links and titles on white, dark when the main colour is too light to read. */
+interface Palette { main: string; on: string; link: string }
+const palette = (color?: string, textColor?: string): Palette => {
+  const main = safeColor(color);
+  const light = luminance(main) > 0.4;
+  return { main, on: isHexColor(textColor) ? textColor : light ? '#1a1a1a' : '#ffffff', link: light ? '#222222' : main };
+};
 const safeUrl = (u?: string) => (u && /^https:\/\/[^\s"'<>]+$/i.test(u) ? u : undefined);
 
 /** A button that looks right in Gmail, Outlook and Apple Mail (table based). */
-const button = (label: string, url: string, color: string) =>
-  `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 20px"><tr><td style="border-radius:6px;background:${color}"><a href="${url}" style="display:inline-block;padding:12px 26px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:6px">${label}</a></td></tr></table>`;
+const button = (label: string, url: string, p: Palette) =>
+  `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 20px"><tr><td style="border-radius:6px;background:${p.main}"><a href="${url}" style="display:inline-block;padding:12px 26px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:${p.on};text-decoration:none;border-radius:6px">${label}</a></td></tr></table>`;
 
 /** Inline formatting of one line of (already escaped) text: links and bold. */
 const inline = (escaped: string, color: string) => {
@@ -141,13 +153,13 @@ const H_STYLE: Record<number, string> = {
 };
 
 /** One line that stands alone as a block: heading, divider, button or image. Null for normal text. */
-const standalone = (line: string, color: string) => {
+const standalone = (line: string, p: Palette) => {
   const l = line.trim();
   if (isDivider(l)) return '<hr style="border:0;border-top:1px solid #e3e3e3;margin:24px 0">';
   const h = /^(#{1,3})\s+(.+)$/.exec(l);
-  if (h) { const n = h[1]!.length; return `<h${n} style="${H_STYLE[n]}">${inline(escapeHtml(h[2]!), color)}</h${n}>`; }
+  if (h) { const n = h[1]!.length; return `<h${n} style="${H_STYLE[n]}">${inline(escapeHtml(h[2]!), p.link)}</h${n}>`; }
   const b = /^\[\s*button\s*:\s*([^\]\n]{1,80})\]\((https?:\/\/[^\s)]+)\)$/i.exec(l);
-  if (b) return button(escapeHtml(b[1]!.trim()), escapeHtml(b[2]!), color);
+  if (b) return button(escapeHtml(b[1]!.trim()), escapeHtml(b[2]!), p);
   const img = /^!\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)$/.exec(l);
   if (img) return `<img src="${escapeHtml(img[2]!)}" alt="${escapeHtml(img[1]!)}" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:6px;margin:4px 0 20px">`;
   return null;
@@ -162,11 +174,12 @@ type Run = { kind: 'p' | 'ul' | 'ol' | 'quote'; lines: string[] };
  * The formatted content: paragraphs, headings, lists, buttons, images and dividers. All text is escaped first.
  * A list, heading or quote may follow a line of text directly (no empty line needed), as people usually type it.
  */
-const contentHtml = (text: string, color: string) => {
+const contentHtml = (text: string, p: Palette) => {
+  const color = p.link;
   const out: string[] = [];
   const emit = (r: Run) => {
     if (r.kind === 'p') out.push(`<p style="margin:0 0 16px">${r.lines.map((l) => inline(escapeHtml(l), color)).join('<br>')}</p>`);
-    else if (r.kind === 'quote') out.push(`<blockquote style="margin:0 0 16px;padding:10px 16px;border-left:4px solid ${color};background:#f6f7f9;color:#444444">${r.lines.map((l) => inline(escapeHtml(l.replace(QUOTE, '')), color)).join('<br>')}</blockquote>`);
+    else if (r.kind === 'quote') out.push(`<blockquote style="margin:0 0 16px;padding:10px 16px;border-left:4px solid ${p.main};background:#f6f7f9;color:#444444">${r.lines.map((l) => inline(escapeHtml(l.replace(QUOTE, '')), color)).join('<br>')}</blockquote>`);
     else out.push(`<${r.kind} style="margin:0 0 16px;padding-left:22px">${r.lines.map((l) => `<li style="margin:0 0 6px">${inline(escapeHtml(l.replace(r.kind === 'ul' ? BULLET : NUMBER, '')), color)}</li>`).join('')}</${r.kind}>`);
   };
   for (const block of text.trim().replace(/\r\n/g, '\n').split(/\n{2,}/)) {
@@ -175,7 +188,7 @@ const contentHtml = (text: string, color: string) => {
     for (const raw of block.split('\n')) {
       const l = raw.trimEnd();
       if (!l.trim()) continue;
-      const s = standalone(l, color);
+      const s = standalone(l, p);
       if (s) { flush(); out.push(s); continue; }
       const kind: Run['kind'] = BULLET.test(l) ? 'ul' : NUMBER.test(l) ? 'ol' : QUOTE.test(l) ? 'quote' : 'p';
       const cur = run as Run | null;
@@ -190,34 +203,39 @@ const contentHtml = (text: string, color: string) => {
   return out.join('\n');
 };
 
+/** Long links and words break onto the next line instead of pushing the email off the right of a phone. */
+export const WRAP = 'word-break:break-word;overflow-wrap:break-word';
 const FONT = 'font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#222222';
+
+/** Marks the footer of designed emails, also in saved templates: the business's own footer replaces it when sent. Do not change. */
+export const BUILT_IN_FOOTER_STYLE = 'padding:16px 32px 22px;border-top:1px solid #eeeeee;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#777777;text-align:center';
 
 /**
  * A professional HTML email from text with light formatting. Without `look` it is a clean letter (replies);
  * with `look` it is a designed email: logo, coloured banner, white card, footer (campaigns and templates).
  */
 export const toEmailHtml = (text: string, look?: EmailLook) => {
-  const color = safeColor(look?.color);
-  const body = contentHtml(text, color);
-  if (!look) return `<div style="${FONT};max-width:600px">\n${body}\n</div>`;
+  const p = palette(look?.color, look?.textColor);
+  const body = contentHtml(text, p);
+  if (!look) return `<div style="${FONT};max-width:600px;${WRAP}">\n${body}\n</div>`;
   const logo = safeUrl(look.logoUrl);
   const site = safeUrl(look.website) ?? (look.website && /^(www\.)?[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(look.website.trim()) ? `https://${look.website.trim()}` : undefined);
   const top = logo
     ? `<tr><td style="padding:20px 32px 8px;text-align:center"><img src="${escapeHtml(logo)}" alt="${escapeHtml(look.brandName ?? 'Logo')}" height="44" style="height:44px;width:auto;border:0"></td></tr>`
-    : look.brandName ? `<tr><td style="padding:20px 32px 8px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:bold;color:${color}">${escapeHtml(look.brandName)}</td></tr>` : '';
+    : look.brandName ? `<tr><td style="padding:20px 32px 8px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:bold;color:${p.link}">${escapeHtml(look.brandName)}</td></tr>` : '';
   const bannerImg = safeUrl(look.banner?.imageUrl);
   const banner = look.banner
-    ? `<tr><td style="background:${color};padding:0;text-align:center;font-family:Arial,Helvetica,sans-serif">${bannerImg ? `<img src="${escapeHtml(bannerImg)}" alt="" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : ''}<div style="padding:32px 32px 28px;color:#ffffff"><div style="font-size:28px;line-height:1.25;font-weight:bold">${inline(escapeHtml(look.banner.title), '#ffffff')}</div>${look.banner.subtitle ? `<div style="margin-top:8px;font-size:16px;opacity:.92">${inline(escapeHtml(look.banner.subtitle), '#ffffff')}</div>` : ''}</div></td></tr>`
+    ? `<tr><td style="background:${p.main};padding:0;text-align:center;font-family:Arial,Helvetica,sans-serif">${bannerImg ? `<img src="${escapeHtml(bannerImg)}" alt="" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0">` : ''}<div style="padding:32px 32px 28px;color:${p.on}"><div style="font-size:28px;line-height:1.25;font-weight:bold">${inline(escapeHtml(look.banner.title), p.on)}</div>${look.banner.subtitle ? `<div style="margin-top:8px;font-size:16px;opacity:.92">${inline(escapeHtml(look.banner.subtitle), p.on)}</div>` : ''}</div></td></tr>`
     : '';
   const footer = [look.brandName ? `<strong>${escapeHtml(look.brandName)}</strong>` : '', site ? `<a href="${escapeHtml(site)}" style="color:#666666">${escapeHtml(site.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : '', look.footer ? escapeHtml(look.footer) : '', look.unsubscribe ? '<a href="{{unsubscribeUrl}}" style="color:#666666">Unsubscribe</a>' : ''].filter(Boolean).join(' · ');
-  return `<div style="background:#f4f5f7;padding:24px 12px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e6e8eb">
+  return `<div style="background:${isHexColor(look.background) ? look.background : '#f4f5f7'};padding:24px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;table-layout:fixed;${WRAP};margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e6e8eb">
 ${top}
 ${banner}
 <tr><td style="padding:28px 32px 12px;${FONT}">
 ${body}
 </td></tr>
-${footer ? `<tr><td style="padding:16px 32px 22px;border-top:1px solid #eeeeee;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#777777;text-align:center">${footer}</td></tr>` : ''}
+${footer ? `<tr><td style="${BUILT_IN_FOOTER_STYLE}">${footer}</td></tr>` : ''}
 </table>
 </div>`;
 };
@@ -227,7 +245,7 @@ export const emailPreheader = (text: string) =>
   `<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#ffffff">${escapeHtml(text)}</div>\n`;
 
 /** A blog article as clean HTML (headings, paragraphs, lists, images, links, buttons), ready to paste into a website. */
-export const toArticleHtml = (text: string, color?: string) => `<article style="${FONT};font-size:17px;line-height:1.7;max-width:720px">\n${contentHtml(text, safeColor(color))}\n</article>`;
+export const toArticleHtml = (text: string, color?: string) => `<article style="${FONT};font-size:17px;line-height:1.7;max-width:720px">\n${contentHtml(text, palette(color))}\n</article>`;
 
 /** The images in a text, in order. */
 export const imagesIn = (text: string) => [...text.matchAll(MD_IMAGE)].map((m) => ({ alt: m[1]!, url: m[2]! }));

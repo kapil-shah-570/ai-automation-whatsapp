@@ -65,7 +65,7 @@ export function InboxView() {
   };
   return (
     <RequirePermission permission="conversations:read">
-      <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] sm:-mx-6">
+      <div className="-mx-4 -my-6 flex h-[calc(100dvh-3.5rem)] sm:-mx-6">
         <aside className={cn('flex w-full flex-col border-r border-default bg-surface md:w-80 lg:w-96', selected && 'hidden md:flex')}>
           <div className="space-y-2 border-b border-default p-3">
             <SearchInput value={filters.search ?? ''} onChange={(search) => setFilters({ ...filters, search })} placeholder="Search customers" />

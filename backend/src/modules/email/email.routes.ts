@@ -11,6 +11,10 @@ import { escapeRegex, pageMeta, paginationSchema, toSkip } from '../../common/ut
 import { BadRequest, Conflict, NotFound } from '../../common/errors';
 import { env } from '../../config/env';
 import { EmailTemplateModel } from './templates/email-template.model';
+import { publicLogoRouter } from './footer/footer-logo';
+import { emailHealthRouter } from './health/email-health.routes';
+import { openTrackingRouter } from './health/open-tracking';
+import { emailFooterRouter } from './footer/email-footer.routes';
 import { emailStarters } from './templates/email-starters';
 import { bestSender, senderRank } from './sending/sender';
 import { queueEmail, resolveEmailAccount, sentTodayFrom, verifyUnsubscribeToken } from './sending/email.service';
@@ -46,6 +50,8 @@ const withHtml = async <T extends { html?: string; text?: string; category?: str
 
 export const emailRouter = Router();
 emailRouter.use(authenticate);
+emailRouter.use('/footer', emailFooterRouter);
+emailRouter.use('/health', emailHealthRouter);
 
 /** Connected sender accounts + the webhook URLs to configure at each provider. */
 emailRouter.get('/accounts', authorize('campaigns:read'), h(async (req, res) => {
@@ -99,13 +105,13 @@ emailRouter.post('/templates', authorize('campaigns:write'), validate({ body: te
   }
 }));
 emailRouter.patch('/templates/:id', authorize('campaigns:write'), validate({ params: idParam, body: templateSchema.partial() }), h(async (req, res) => {
-  const own = await EmailTemplateModel.findOne({ _id: req.params.id, organizationId: req.auth!.orgId }).select('createdBy category source design banner preheader').lean();
+  const own = await EmailTemplateModel.findOne({ _id: req.params.id, organizationId: req.auth!.orgId }).select('createdBy category source design banner colors preheader').lean();
   if (!own) throw NotFound('Email template');
   assertOwnsOrAdmin(req.auth!, own.createdBy, 'template');
   // Changing only the category or design of an editor template re-makes its HTML from the saved text.
   const b = req.body as Record<string, unknown> & Partial<EmailSource>;
-  if (b.source === undefined && own.source && (b.design || b.banner || b.preheader !== undefined || b.category)) b.source = own.source;
-  if (b.source?.trim()) await withHtml(req.auth!.orgId, Object.assign(b, { design: b.design ?? own.design ?? 'letter', banner: b.banner ?? own.banner ?? undefined, preheader: b.preheader ?? own.preheader ?? undefined }), own.category);
+  if (b.source === undefined && own.source && (b.design || b.banner || b.colors || b.preheader !== undefined || b.category)) b.source = own.source;
+  if (b.source?.trim()) await withHtml(req.auth!.orgId, Object.assign(b, { design: b.design ?? own.design ?? 'letter', banner: b.banner ?? own.banner ?? undefined, colors: b.colors ?? own.colors ?? undefined, preheader: b.preheader ?? own.preheader ?? undefined }), own.category);
   if (b.html !== undefined && !String(b.html).trim()) throw BadRequest('Write the email first');
   const t = await EmailTemplateModel.findOneAndUpdate({ _id: req.params.id, organizationId: req.auth!.orgId }, { $set: req.body }, { returnDocument: 'after', runValidators: true }).lean();
   if (!t) throw NotFound('Email template');
@@ -123,7 +129,7 @@ emailRouter.post('/templates/:id/duplicate', authorize('campaigns:write'), valid
   const base = (req.body.name ?? `${src.name} (${req.body.restyle ? 'new design' : 'copy'})`).slice(0, 120);
   let name = base;
   for (let i = 2; await EmailTemplateModel.exists({ organizationId: orgId, name }); i++) name = `${base.slice(0, 112)} ${i}`;
-  const content: Record<string, unknown> = { subject: src.subject, html: src.html, text: src.text, source: src.source, design: src.design, banner: src.banner, preheader: src.preheader };
+  const content: Record<string, unknown> = { subject: src.subject, html: src.html, text: src.text, source: src.source, design: src.design, banner: src.banner, colors: src.colors, preheader: src.preheader };
   if (req.body.restyle) {
     const source = src.source?.trim() ? src.source : htmlToSource(src.html);
     if (!source) throw BadRequest('This template has no text to restyle.');
@@ -228,6 +234,7 @@ const page = (title: string, body: string) => `<!doctype html><html><head><meta 
 const escapeAttr = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export const publicEmailRouter = Router();
+publicEmailRouter.use(publicLogoRouter, openTrackingRouter);
 publicEmailRouter.use(rateLimit({ windowSec: 60, max: 30, prefix: 'unsub' }));
 // GET shows a confirmation (so link scanners don't unsubscribe people); POST performs it (RFC 8058 one-click).
 publicEmailRouter.get('/unsubscribe', (req, res) => {

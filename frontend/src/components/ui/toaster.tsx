@@ -9,7 +9,7 @@ const colors = { success: 'text-green-600', error: 'text-red-600', info: 'text-b
 export const Toaster = () => {
   const { toasts, dismiss } = useToastStore();
   return (
-    <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-80 flex-col gap-2">
+    <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
       {toasts.map((t) => {
         const Icon = icons[t.kind];
         return (

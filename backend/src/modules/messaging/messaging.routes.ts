@@ -8,7 +8,7 @@ import { paginationSchema } from '../../common/utils/pagination';
 import { audit } from '../audit-logs/audit-logs.service';
 import { setupStatus } from './setup-status.service';
 import { sendTest, testStatus } from './test-send.service';
-import { historyCounts, messageHistory } from './history.service';
+import { historyCounts, messageHistory, peopleHistory, PEOPLE_SHOW } from './history.service';
 import { composeEmail, composeInfo, composeWhatsApp } from './compose.service';
 import { htmlToSource } from '../../common/utils/rich-text';
 import { emailSourceFields } from './compose.schema';
@@ -65,9 +65,15 @@ const historyFilters = z.object({
   direction: z.enum(['inbound', 'outbound']).optional(),
   campaignId: oid.optional(),
   importId: oid.or(z.literal('none')).optional(),
+  days: z.coerce.number().int().min(1).max(365).optional(),
 });
 messagingRouter.get('/history/counts', authorize('conversations:read'), validate({ query: historyFilters.extend({ search: z.string().trim().max(200).optional() }) }), h(async (req, res) => ok(res, await historyCounts(req.auth!.orgId, req.vquery))));
-/** status: done (sent, delivered or read), pending, problem, or one exact message status. */
+/** One line per person and channel: who needs a reply, who replied, who did not, what is still waiting. */
+messagingRouter.get('/people', authorize('conversations:read'), validate({ query: paginationSchema.extend({ channel: historyFilters.shape.channel, campaignId: historyFilters.shape.campaignId, importId: historyFilters.shape.importId, show: z.enum(PEOPLE_SHOW).optional() }) }), h(async (req, res) => {
+  const { items, meta } = await peopleHistory(req.auth!.orgId, req.vquery);
+  ok(res, items, meta);
+}));
+/** status: done (sent, delivered or read), pending, problem, arrived, returned (came back), not_sent, or one exact message status. */
 messagingRouter.get('/history', authorize('conversations:read'), validate({ query: paginationSchema.extend({ ...historyFilters.shape, status: z.string().max(20).optional() }) }), h(async (req, res) => {
   const { items, meta } = await messageHistory(req.auth!.orgId, req.vquery);
   ok(res, items, meta);

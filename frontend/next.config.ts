@@ -13,6 +13,8 @@ const nextConfig: NextConfig = {
   ...(onVercel ? {} : { output: 'standalone' as const }),
   reactStrictMode: true,
   poweredByHeader: false,
+  // Reading a long document with AI can take longer than the default 30 seconds.
+  experimental: { proxyTimeout: 120_000 },
   // Same-origin proxy so the httpOnly refresh cookie is first-party and no CORS is needed.
   async rewrites() {
     return [

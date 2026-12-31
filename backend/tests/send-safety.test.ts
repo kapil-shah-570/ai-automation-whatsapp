@@ -103,7 +103,7 @@ it('an automation left locked by a stopped server waits for the lock instead of 
   const { orgId } = await setup('email');
   const wf = await WorkflowModel.create({ organizationId: orgId, name: 'W', status: 'active', triggerType: 'manual', publishedVersion: 1, versions: [], hookKey: uniq(), hookSecret: 'x', draft: { trigger: { type: 'manual', config: {} }, steps: [] } });
   const lockedUntil = new Date(Date.now() + 100_000);
-  const run = await WorkflowRunModel.create({ organizationId: orgId, workflowId: wf._id, version: 1, definition: { steps: [] }, idempotencyKey: uniq(), status: 'running', currentStepId: 'a', lockedUntil, trigger: { type: 'manual' } });
+  const run = await WorkflowRunModel.create({ organizationId: orgId, workflowId: wf._id, version: 1, definition: { steps: [] }, idempotencyKey: uniq(), status: 'running', currentStepId: 'a', lockedUntil, trigger: { type: 'manual', eventKey: 'k' } });
   const moveToDelayed = vi.fn(async () => undefined);
   const job = { name: 'step', data: { organizationId: orgId, runId: String(run._id), stepId: 'a' }, attemptsMade: 2, opts: { attempts: 3 }, updateData: async () => undefined, moveToDelayed } as unknown as Job<never>;
   await expect(processStep(job, 'tok')).rejects.toMatchObject({ name: 'DelayedError' });

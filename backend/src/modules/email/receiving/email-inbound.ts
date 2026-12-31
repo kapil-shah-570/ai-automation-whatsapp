@@ -18,6 +18,7 @@ import { logger } from '../../../common/logger';
 import { AppError } from '../../../common/errors';
 import { notify } from '../../notifications/notifications.service';
 import { imapClient, type MailboxConfig } from '../providers/mailbox/mailbox.provider';
+import { checkContact } from '../health/contact-check.service';
 import { applyBounce, parseBounce } from './bounce';
 import { htmlToText } from '../sending/email.service';
 
@@ -141,6 +142,7 @@ export const processInboundEmail = async (orgId: string, accountKey: string, own
     throw err;
   }
   await touchConversation(String(convo._id), { direction: 'inbound', preview: subject || body, at });
+  await checkContact(orgId, customerId); // they wrote from it, so the address works
   await logActivity({ organizationId: orgId, customerId, type: 'email_received', title: `Email received: ${subject || '(no subject)'}`, body: body.slice(0, 500), refType: 'message', refId: String(msg._id) });
   if (isNew) bus.emit('customer.created', { organizationId: orgId, customerId, source: 'email' });
   await publishRealtime(orgId, 'message.created', { conversationId: String(convo._id), messageId: String(msg._id), direction: 'inbound' });

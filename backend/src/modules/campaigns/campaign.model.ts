@@ -18,12 +18,14 @@ const campaignSchema = new Schema(
       /** type 'file': the imported Excel files. */
       importIds: [{ type: Schema.Types.ObjectId, ref: 'CustomerImport' }],
       /** type 'file': only people who did ('yes') or did not ('no') get a bulk message on this channel yet. */
+      /** Email: also leave out risky addresses. */
+      skipRisky: Boolean,
       sentBefore: { type: String, enum: ['yes', 'no'] },
     },
     /** Channel content. whatsapp: a WaOutbound message (usually a template). email: subject/html/text + sender. */
     content: {
       whatsapp: Schema.Types.Mixed,
-      email: { subject: String, html: String, text: String, source: String, design: String, banner: { title: String, subtitle: String, imageUrl: String }, preheader: String, templateId: { type: Schema.Types.ObjectId, ref: 'EmailTemplate' }, provider: String, accountKey: String },
+      email: { subject: String, html: String, text: String, source: String, design: String, banner: { title: String, subtitle: String, imageUrl: String }, colors: { main: String, text: String, background: String }, preheader: String, templateId: { type: Schema.Types.ObjectId, ref: 'EmailTemplate' }, provider: String, accountKey: String },
     },
     purpose: { type: String, enum: ['marketing', 'service'], default: 'marketing' },
     scheduledAt: Date,
@@ -33,7 +35,7 @@ const campaignSchema = new Schema(
     /** Max sends per minute (spreads delivery over time). */
     throttlePerMinute: { type: Number, default: 60, min: 1, max: 1000 },
     audienceSize: Number,
-    stats: { targeted: Number, queued: Number, blocked: Number, sent: Number, delivered: Number, read: Number, failed: Number, updatedAt: Date },
+    stats: { targeted: Number, queued: Number, blocked: Number, sent: Number, delivered: Number, read: Number, failed: Number, returned: Number, badEmail: Number, updatedAt: Date },
     approvalId: { type: Schema.Types.ObjectId, ref: 'Approval' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     /** Who pressed Send/Launch: every message of this campaign counts towards this person's usage. */

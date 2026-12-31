@@ -20,6 +20,11 @@ export const invite = async (req: Request, res: Response) => {
   created(res, inv);
 };
 export const invitations = async (req: Request, res: Response) => ok(res, await svc.listInvitations(req.auth!.orgId));
+export const resendInvitation = async (req: Request, res: Response) => {
+  const inv = await svc.resendInvitation(req.auth!, req.params.id as string);
+  await audit(req, 'invitation.resent', 'invitation', inv.id, { email: inv.email, role: inv.role });
+  ok(res, inv);
+};
 export const revokeInvitation = async (req: Request, res: Response) => {
   await svc.revokeInvitation(req.auth!.orgId, req.params.id as string);
   await audit(req, 'invitation.revoked', 'invitation', req.params.id as string);

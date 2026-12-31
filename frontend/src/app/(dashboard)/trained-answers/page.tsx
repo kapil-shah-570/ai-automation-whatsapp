@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ListPlus, Pencil, Plus, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { SearchInput } from '@/components/shared/search-input';
 import { DataTable, type Column } from '@/components/tables/data-table';
@@ -50,7 +50,7 @@ export default function TrainedAnswersPage() {
     <RequirePermission permission="ai:use">
       <PageHeader title="Trained answers" description="Teach the auto-reply what customers ask and how to answer. Used on your WhatsApp and email right away. Only your business sees these."
         actions={canEdit && tab === 'answers' && <>
-          <Button variant="outline" onClick={() => setModal('bulk')}><ListPlus className="h-4 w-4" /> Add many</Button>
+          <Button variant="outline" onClick={() => setModal('bulk')}><FileSpreadsheet className="h-4 w-4" /> Upload Excel / add many</Button>
           <Button onClick={() => setModal('add')}><Plus className="h-4 w-4" /> Add question</Button>
         </>} />
       <AiStatusBanner />
@@ -70,13 +70,13 @@ export default function TrainedAnswersPage() {
           <Select className="w-36" value={String(list.params.enabled ?? '')} onChange={(e) => list.set({ enabled: e.target.value || undefined })}><option value="">On and off</option><option value="true">On</option><option value="false">Off</option></Select>
         </div>
         <Card className="mb-6"><DataTable columns={columns} rows={list.rows} rowKey={(t) => t._id} loading={list.isFetching && !list.rows} error={list.error} onRetry={list.refetch} meta={list.meta} onPageChange={list.setPage} onRowClick={canEdit ? (t) => setModal(t) : undefined}
-          empty={'No trained answers yet. Add the questions customers ask most, or open "What customers ask" to find them in your chats.'} /></Card>
+          empty={'No trained answers yet. Add the questions customers ask most, upload an Excel file, or open "What customers ask" to find them in your chats.'} /></Card>
         <TestBox />
       </>}
       {tab === 'suggest' && <SuggestionsTab canEdit={canEdit} />}
       {tab === 'test' && <TestBox />}
 
-      {modal === 'add' && <QaModal onClose={() => setModal(null)} />}
+      {modal === 'add' && <QaModal addMore onClose={() => setModal(null)} />}
       {modal === 'bulk' && <BulkModal onClose={() => setModal(null)} />}
       {modal && typeof modal === 'object' && <QaModal editing={modal} onClose={() => setModal(null)} />}
       <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} onConfirm={() => deleting && del.mutate(deleting._id)} danger title="Delete this answer?" message="The auto-reply will stop using it." loading={del.isPending} />

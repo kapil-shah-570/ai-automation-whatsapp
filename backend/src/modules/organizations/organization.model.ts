@@ -1,6 +1,22 @@
 import { Schema, model, type InferSchemaType } from 'mongoose';
 import { AI_CHOICES } from '../ai/ai-providers';
 
+const line = { type: String, default: '' };
+/** The footer on every email to customers (see email/footer). Not set until someone designs it. */
+const emailFooterSchema = new Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    style: { type: String, enum: ['simple', 'branded'], default: 'simple' },
+    align: { type: String, enum: ['left', 'center', 'right'], default: 'left' },
+    color: line, textColor: line, showLogo: { type: Boolean, default: false }, onReplies: { type: Boolean, default: true },
+    logo: line, websites: { type: [String], default: undefined },
+    /** Before several websites were possible. */ website: { type: String },
+    name: line, tagline: line, phone: line, whatsapp: line, email: line, address: line, note: line,
+    social: { facebook: line, instagram: line, linkedin: line, youtube: line, tiktok: line, x: line },
+  },
+  { _id: false },
+);
+
 const organizationSchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 160 },
@@ -23,6 +39,9 @@ const organizationSchema = new Schema(
         /** Brand colour for email buttons, links and banners (#rrggbb). */
         color: { type: String, default: '' },
       },
+      /** Invisible picture in bulk emails that shows they were opened. */
+      emailOpenTracking: { type: Boolean, default: false },
+      emailFooter: { type: emailFooterSchema, default: undefined },
       approvals: {
         /** Bulk WhatsApp and email go out when Send is pressed. Admins can turn approval on in Settings → Policies. */
         bulkWhatsapp: { type: Boolean, default: false },

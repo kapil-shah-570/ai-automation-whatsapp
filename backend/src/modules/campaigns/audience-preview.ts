@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import { CustomerModel } from '../customers/customer.model';
 import { MessageModel } from '../conversations/message.model';
 import { CampaignModel } from './campaign.model';
-import { audienceFilter } from './campaigns.service';
+import { audienceFilter, skippedChecks } from './campaigns.service';
 import { escapeRegex, pageMeta, toSkip } from '../../common/utils/pagination';
 import { NotFound } from '../../common/errors';
 
@@ -24,21 +24,23 @@ export interface PreviewQuery {
 const DAY = 24 * 3600_000;
 
 /** Conditions a contact must meet to get the message (the same rules that are checked again when it is sent). */
-const willGetConditions = (q: Pick<PreviewQuery, 'channel' | 'purpose' | 'needsWindow'>): Record<string, unknown>[] => [
+const willGetConditions = (q: Pick<PreviewQuery, 'channel' | 'purpose' | 'needsWindow' | 'audience'>): Record<string, unknown>[] => [
   q.channel === 'email' ? { email: { $nin: [null, ''] } } : { phone: { $nin: [null, ''] } },
+  ...(q.channel === 'email' ? [{ 'emailCheck.status': { $nin: skippedChecks(q.audience.skipRisky) } }] : []),
   { 'communicationPreferences.doNotContact': { $ne: true } },
   { [`consent.${q.channel}.status`]: q.purpose === 'marketing' ? 'opted_in' : { $ne: 'opted_out' } },
   ...(q.channel === 'whatsapp' && q.needsWindow ? [{ lastInboundAt: { $gte: new Date(Date.now() - DAY) } }] : []),
 ];
 
-type Row = { phone?: string | null; email?: string | null; lastInboundAt?: Date | null; consent?: Record<string, { status?: string } | undefined> | null; communicationPreferences?: { doNotContact?: boolean | null } | null };
+type Row = { emailCheck?: { status?: string | null; reason?: string | null } | null; phone?: string | null; email?: string | null; lastInboundAt?: Date | null; consent?: Record<string, { status?: string } | undefined> | null; communicationPreferences?: { doNotContact?: boolean | null } | null };
 
 /** Why one contact will not get it, in plain words (null when they will). */
-export const skipReason = (c: Row, q: Pick<PreviewQuery, 'channel' | 'purpose' | 'needsWindow'>): string | null => {
+export const skipReason = (c: Row, q: Pick<PreviewQuery, 'channel' | 'purpose' | 'needsWindow'> & { audience?: { skipRisky?: boolean | null } }): string | null => {
   if (q.channel === 'email' ? !c.email : !c.phone) return q.channel === 'email' ? 'No email address' : 'No phone number';
   if (c.communicationPreferences?.doNotContact) return 'Marked do-not-contact';
   const consent = c.consent?.[q.channel]?.status ?? 'unknown';
   if (consent === 'opted_out') return 'Unsubscribed';
+  if (q.channel === 'email' && skippedChecks(q.audience?.skipRisky).includes(c.emailCheck?.status ?? '')) return `${c.emailCheck!.status === 'bad' ? 'Email address does not work' : 'Risky email address'}: ${c.emailCheck!.reason ?? ''}`;
   if (q.purpose === 'marketing' && consent !== 'opted_in') return 'Not marked as agreed to promotions';
   if (q.channel === 'whatsapp' && q.needsWindow && !(c.lastInboundAt && Date.now() - new Date(c.lastInboundAt).getTime() < DAY)) return 'Has not messaged you in the last 24 hours';
   return null;
@@ -58,7 +60,7 @@ export const previewAudience = async (orgId: string, q: PreviewQuery) => {
   const filter = { $and: and };
   const [items, total, willTotal, allTotal] = await Promise.all([
     CustomerModel.find(filter).sort({ lastInboundAt: -1, fullName: 1 }).skip(toSkip(q)).limit(q.limit)
-      .select('fullName phone email tags lastInboundAt lastContactedAt consent communicationPreferences').lean({ flattenMaps: true }),
+      .select('emailCheck fullName phone email tags lastInboundAt lastContactedAt consent communicationPreferences').lean({ flattenMaps: true }),
     CustomerModel.countDocuments(filter),
     CustomerModel.countDocuments({ $and: [base, will] }),
     CustomerModel.countDocuments(base),

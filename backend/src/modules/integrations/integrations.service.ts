@@ -21,7 +21,7 @@ export const logIntegration = async (organizationId: string, provider: string, a
   try { await IntegrationLogModel.create({ organizationId, provider, action, success, message: message?.slice(0, 1000), metadata }); } catch (err) { logger.error({ err }, 'integration log failed'); }
 };
 
-const unreadable = (label: string) => (hasDifferentKey() ? `${label} cannot be used here. ${DIFFERENT_KEY}` : `The saved password or key for ${label} cannot be read, because it was saved with a different ENCRYPTION_KEY. Open Connections and enter it again.`);
+const unreadable = (label: string) => (hasDifferentKey() ? `${label} cannot be used here. ${DIFFERENT_KEY}` : `The saved password or key for ${label} cannot be read, because it was saved from another server or computer with a different ENCRYPTION_KEY. Open Connections, click Edit and enter it again.`);
 
 /** Loads and decrypts credentials. Throws INTEGRATION_NOT_CONFIGURED when missing/disconnected. */
 export const getIntegration = async <C = Record<string, any>, K = Record<string, any>>(orgId: string, provider: Provider, accountKey = 'default', opts: { allowError?: boolean } = {}): Promise<ResolvedIntegration<C, K>> => { // eslint-disable-line @typescript-eslint/no-explicit-any

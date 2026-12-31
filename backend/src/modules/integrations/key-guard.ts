@@ -21,7 +21,11 @@ let different = false;
 /** True when this server's ENCRYPTION_KEY is not the one the saved connections use. */
 export const hasDifferentKey = () => different;
 
-export const DIFFERENT_KEY = 'This server has a different ENCRYPTION_KEY than the one your connections were saved with. The saved password is not wrong: do not enter it again. Put the same ENCRYPTION_KEY in the settings (.env) of every server that uses this database, then restart.';
+/** True on a developer's computer: its app address is localhost. */
+const onLocalhost = /^(localhost|127\.|\[::1\])/.test(new URL(env.APP_URL).host);
+export const DIFFERENT_KEY = onLocalhost
+  ? 'You are using the app on your own computer (localhost), but your connections belong to the live website, which has a different ENCRYPTION_KEY. The saved password is not wrong: do not enter it again here. Open the live website to manage connections, or copy its ENCRYPTION_KEY into backend/.env on this computer and restart the backend.'
+  : 'This server has a different ENCRYPTION_KEY than the one your connections were saved with. The saved password is not wrong: do not enter it again. Put the same ENCRYPTION_KEY in the settings (.env) of every server that uses this database, then restart.';
 
 /** Compares this server's key with the database. Runs at every start and before a connection is saved. */
 export const checkEncryptionKey = async () => {

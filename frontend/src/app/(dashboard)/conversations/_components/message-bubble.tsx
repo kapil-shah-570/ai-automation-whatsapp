@@ -1,6 +1,6 @@
 'use client';
 import { memo } from 'react';
-import { Bot, Megaphone, ShieldAlert, User as UserIcon, UserRound } from 'lucide-react';
+import { Bot, GraduationCap, Megaphone, ShieldAlert, User as UserIcon, UserRound } from 'lucide-react';
 import { downloadFile } from '@/lib/api-client';
 import { cn, formatDateTime } from '@/lib/utils';
 import type { Message } from '@/types/api';
@@ -9,7 +9,7 @@ import { StatusIcon } from './status-icon';
 import { AUTOMATED_SOURCE, SENDER_STYLES, senderKind, type SenderKind } from './message-source';
 
 /** Outbound emails are stored as HTML: show them as readable text in the thread. */
-const emailText = (html: string) => html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h\d|li)>/gi, '\n\n').replace(/<[^>]+>/g, '')
+export const emailText = (html: string) => html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h\d|li)>/gi, '\n\n').replace(/<[^>]+>/g, '')
   .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n{3,}/g, '\n\n').trim();
 
 const KIND_ICON: Record<SenderKind, typeof Bot> = { customer: UserRound, ai: Bot, human: UserIcon, automated: Megaphone };
@@ -28,7 +28,7 @@ export function SenderBadge({ m }: { m: Message }) {
 }
 
 /** One message in the thread. Memoized: a long history re-renders only the messages that changed. */
-export const MessageBubble = memo(function MessageBubble({ m }: { m: Message }) {
+export const MessageBubble = memo(function MessageBubble({ m, onTeach }: { m: Message; onTeach?: (m: Message) => void }) {
   const kind = senderKind(m);
   const s = SENDER_STYLES[kind];
   const out = m.direction === 'outbound';
@@ -39,6 +39,7 @@ export const MessageBubble = memo(function MessageBubble({ m }: { m: Message }) 
       <div className={cn('mb-0.5 flex items-center gap-1.5 px-1 text-[11px] text-muted', out && 'flex-row-reverse')}>
         <SenderBadge m={m} />
         {who && <span className="truncate">{who}</span>}
+        {onTeach && <button type="button" onClick={() => onTeach(m)} className="inline-flex items-center gap-1 hover:text-default hover:underline" title="Save this answer, so the auto-reply gives it next time"><GraduationCap className="h-3 w-3" />Teach this reply</button>}
       </div>
       <div className={cn(
         'max-w-[75%] rounded-xl px-3 py-2 text-sm shadow-sm',

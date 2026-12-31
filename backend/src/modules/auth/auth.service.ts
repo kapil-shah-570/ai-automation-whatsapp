@@ -13,6 +13,7 @@ import { escapeHtml } from '../../common/utils/template';
 import { sendSystemEmail } from '../../common/mailer/system-mailer';
 import { recordAudit } from '../audit-logs/audit-logs.service';
 import { ROLE_PERMISSIONS, type Role } from '../permissions/permissions';
+import { blockedError, signInBlock, signupNeedsApproval, tellOwnersAboutSignup } from './signup-approval';
 import { withOptionalTransaction } from '../../database/mongo';
 import { PendingSignupModel } from './pending-signup.model';
 import type { GoogleSignupInput, RegisterInput } from './auth.validators';
@@ -53,22 +54,27 @@ const assertSignupOpen = async (email: string) => {
   if (await UserModel.exists({ email })) throw Conflict('An account with this email already exists');
 };
 
-/** Creates the organization and its first admin. */
+/** Creates the organization and its first admin. No session when the signup must be accepted by an admin first. */
 const createAccount = async (input: NewAccount, client: ClientInfo) => {
   await assertSignupOpen(input.email);
+  const waits = input.signupMethod !== 'setup' && (await signupNeedsApproval());
   const isFirstEver = (await UserModel.estimatedDocumentCount()) === 0;
   const { org, user } = await withOptionalTransaction(async (session) => {
     let slug = slugify(input.organizationName);
     if (await OrganizationModel.exists({ slug })) slug = `${slug}-${randomToken(3)}`;
     const [org] = await OrganizationModel.create([{ name: input.organizationName, slug, ...(input.timezone ? { settings: { timezone: input.timezone } } : {}) }], { session });
     const [user] = await UserModel.create(
-      [{ organizationId: org._id, email: input.email, fullName: input.fullName, phone: input.phone, passwordHash: input.passwordHash, googleId: input.googleId, signupMethod: input.signupMethod, ...(input.signupMethod === 'setup' ? {} : { lastLoginAt: new Date() }), emailVerified: !!input.emailVerified, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
+      [{ organizationId: org._id, email: input.email, fullName: input.fullName, phone: input.phone, passwordHash: input.passwordHash, googleId: input.googleId, signupMethod: input.signupMethod, ...(waits ? { status: 'pending' } : input.signupMethod === 'setup' ? {} : { lastLoginAt: new Date() }), emailVerified: !!input.emailVerified, role: isFirstEver && !env.MULTI_TENANT ? 'super_admin' : 'org_admin' }],
       { session },
     );
     return { org, user };
   });
   if (!input.emailVerified) await sendVerification(user);
-  await recordAudit({ orgId: String(org._id), actorId: String(user._id), actorEmail: user.email, action: 'auth.register', resourceType: 'organization', resourceId: String(org._id), metadata: { method: input.signupMethod, organization: org.name }, ip: client.ip });
+  await recordAudit({ orgId: String(org._id), actorId: String(user._id), actorEmail: user.email, action: 'auth.register', resourceType: 'organization', resourceId: String(org._id), metadata: { method: input.signupMethod, organization: org.name, ...(waits ? { waitingForApproval: true } : {}) }, ip: client.ip });
+  if (waits) {
+    await tellOwnersAboutSignup(user, org.name);
+    return { pendingApproval: true as const, email: user.email };
+  }
   return { user: publicUser(user.toObject()), ...(await issueTokens(user, client)) };
 };
 
@@ -76,7 +82,9 @@ const createAccount = async (input: NewAccount, client: ClientInfo) => {
 export const register = async (input: { organizationName: string; fullName: string; email: string; password: string; timezone?: string; phone?: string }, client: ClientInfo) => {
   await assertSignupOpen(input.email);
   const { password, ...rest } = input;
-  return createAccount({ ...rest, signupMethod: 'setup', passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) }, client);
+  const r = await createAccount({ ...rest, signupMethod: 'setup', passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) }, client);
+  if ('pendingApproval' in r) throw new Error('Server-side accounts never wait for approval');
+  return r;
 };
 
 // ---------- Public signup with an email code ----------
@@ -186,6 +194,11 @@ const recordFailedLogin = (user: { _id: unknown; organizationId: unknown; email:
 };
 
 const googleError = (reason: string, message: string) => new AppError(403, `GOOGLE_${reason}`, message);
+const refuseGoogle = (user: InstanceType<typeof UserModel>, client: ClientInfo): never => {
+  const b = signInBlock(user.status);
+  recordFailedLogin(user, b.reason, client);
+  throw googleError(b.code, b.message);
+};
 
 /**
  * Signs in someone Google has identified. Returns null when they have no account yet.
@@ -203,7 +216,7 @@ export const googleLogin = async (g: GoogleProfile, client: ClientInfo) => {
       await assertSignupOpen(g.email).catch(() => { throw googleError('CLOSED', 'Public registration is closed'); });
       return null;
     }
-    if (user.status !== 'active') { recordFailedLogin(user, 'account disabled', client); throw googleError('DISABLED', 'This account has been disabled'); }
+    if (user.status !== 'active') refuseGoogle(user, client);
     if (user.googleId || !g.authoritative) { recordFailedLogin(user, 'google account not linked', client); throw googleError('USE_PASSWORD', 'Sign in with your password'); }
     if (!user.emailVerified) {
       user.set({ passwordHash: undefined, passwordResetTokenHash: undefined, passwordResetExpires: undefined, emailVerifyTokenHash: undefined, sessionsRevokedAt: revokedNow(), emailVerified: true });
@@ -213,7 +226,7 @@ export const googleLogin = async (g: GoogleProfile, client: ClientInfo) => {
     await user.save();
     await recordAudit({ orgId: String(user.organizationId), actorId: String(user._id), actorEmail: user.email, action: 'auth.google_linked', resourceType: 'user', resourceId: String(user._id), ip: client.ip });
   }
-  if (user.status !== 'active') { recordFailedLogin(user, 'account disabled', client); throw googleError('DISABLED', 'This account has been disabled'); }
+  if (user.status !== 'active') refuseGoogle(user, client);
   return signIn(user, 'google', client);
 };
 
@@ -229,7 +242,7 @@ export const login = async (email: string, password: string, client: ClientInfo)
     if (user) recordFailedLogin(user, 'wrong password', client);
     throw Unauthorized('Invalid email or password');
   }
-  if (user.status !== 'active') { recordFailedLogin(user, 'account disabled', client); throw Forbidden('This account has been disabled'); }
+  if (user.status !== 'active') { recordFailedLogin(user, signInBlock(user.status).reason, client); throw blockedError(user.status); }
   return signIn(user, 'password', client);
 };
 

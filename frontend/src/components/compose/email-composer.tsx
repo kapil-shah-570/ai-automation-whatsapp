@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Code2, LayoutTemplate, Palette, Wand2 } from 'lucide-react';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { FooterNote, useWithFooter } from '@/components/email/footer';
 import { useMutationToast } from '@/hooks/use-mutation-toast';
 import { api } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 import type { EmailTemplate } from '@/types/api';
+import { DesignColors } from './design-colors';
 import { draftFrom, emailHasBody, useComposeInfo, useEmailPreview, type EmailDraft } from './compose-api';
 import { FormatEditor } from './format-editor';
 import { EmailPreview } from './previews';
@@ -36,9 +38,11 @@ interface Props {
 export function EmailComposer({ value: d, onChange, purpose = 'marketing', onRendered, startFrom = 'designs', onPicked, layout = 'stack' }: Props) {
   const info = useComposeInfo();
   const preview = useEmailPreview(d, purpose);
+  // What arrives: the written email plus the business footer. Only for showing and checking, never saved into the email.
+  const shown = useWithFooter(preview, purpose);
   const set = (p: Partial<EmailDraft>) => onChange({ ...d, ...p });
 
-  useEffect(() => { onRendered?.({ html: preview.html, text: preview.text }); }, [preview.html, preview.text]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onRendered?.({ html: shown.html, text: shown.text }); }, [shown.html, shown.text]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const starters = useQuery({ queryKey: ['email-template-starters'], queryFn: () => api.get<EmailStarter[]>('/email/templates/starters'), staleTime: 60_000, enabled: !!startFrom });
   const saved = useQuery({ queryKey: ['email-templates', 'pick'], queryFn: () => api.get<EmailTemplate[]>('/email/templates?limit=100'), enabled: startFrom === 'designs+templates' });
@@ -50,7 +54,8 @@ export function EmailComposer({ value: d, onChange, purpose = 'marketing', onRen
     const [kind, id] = key.split(':');
     const s = kind === 'design' ? starters.data?.find((x) => x.key === id) : saved.data?.find((x) => x._id === id);
     if (!s) return;
-    onChange(draftFrom(s));
+    // Colours already picked stay when trying another ready-made design.
+    onChange(kind === 'design' ? { ...draftFrom(s), colors: d.colors } : draftFrom(s));
     onPicked?.({ name: s.name, category: s.category });
   };
 
@@ -83,10 +88,10 @@ export function EmailComposer({ value: d, onChange, purpose = 'marketing', onRen
           <div>
             <p className="mb-1.5 text-sm font-medium">Look</p>
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Email look">
-              {([['letter', 'Simple letter', 'Clean and personal, like a normal email. Best for follow-ups and service emails.'], ['branded', 'Branded design', 'Your logo, a coloured banner, brand colour and footer. Best for offers and newsletters.']] as const).map(([k, title, sub]) => (
+              {([['letter', 'Simple letter', 'Clean and personal, like a normal email. Best for follow-ups and service emails.'], ['branded', 'Branded design', 'Your logo, a coloured banner, your own colours and footer. Best for offers and newsletters.']] as const).map(([k, title, sub]) => (
                 <button key={k} type="button" role="radio" aria-checked={d.design === k} onClick={() => set({ design: k })}
                   className={cn('rounded-lg border p-3 text-left transition', d.design === k ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/20' : 'border-default hover:bg-surface-2')}>
-                  <span className="flex items-center gap-2 text-sm font-medium">{k === 'branded' && <Palette className="h-4 w-4" style={{ color: info.data?.color }} />}{title}</span>
+                  <span className="flex items-center gap-2 text-sm font-medium">{k === 'branded' && <Palette className="h-4 w-4" style={{ color: d.colors.main || info.data?.color }} />}{title}</span>
                   <span className="mt-0.5 block text-xs text-muted">{sub}</span>
                 </button>
               ))}
@@ -96,6 +101,7 @@ export function EmailComposer({ value: d, onChange, purpose = 'marketing', onRen
                 <Field label="Banner headline" hint="Big text on the coloured banner. Empty = no banner."><Input value={d.banner.title} maxLength={120} onChange={(e) => set({ banner: { ...d.banner, title: e.target.value } })} placeholder="Winter sale: 20% off" /></Field>
                 <Field label="Banner sub-line"><Input value={d.banner.subtitle} maxLength={200} onChange={(e) => set({ banner: { ...d.banner, subtitle: e.target.value } })} placeholder="This week only, on every room" /></Field>
                 <Field label="Banner picture (optional)" hint="A wide https:// picture shown on top of the banner." className="sm:col-span-2"><Input type="url" value={d.banner.imageUrl} maxLength={500} onChange={(e) => set({ banner: { ...d.banner, imageUrl: e.target.value } })} placeholder="https://…/banner.jpg" /></Field>
+                <DesignColors value={d.colors} brandColor={info.data?.color ?? '#1a5fd0'} onChange={(colors) => set({ colors })} />
                 {info.data && !info.data.hasLogo && <p className="text-xs text-muted sm:col-span-2">Tip: add your logo and brand colour in <Link href="/settings?tab=brand" className="text-brand-600 underline">Settings → Brand</Link>.</p>}
               </div>
             )}
@@ -119,6 +125,6 @@ export function EmailComposer({ value: d, onChange, purpose = 'marketing', onRen
     </div>
   );
 
-  const view = <EmailPreview html={preview.html} text={preview.text} loading={preview.loading} subject={d.subject} preheader={d.mode === 'write' ? d.preheader : ''} />;
+  const view = <><EmailPreview html={shown.html} text={shown.text} loading={preview.loading} subject={d.subject} preheader={d.mode === 'write' ? d.preheader : ''} /><FooterNote /></>;
   return <div className={cn('grid gap-6', layout === 'side' ? 'lg:grid-cols-2' : '')}>{editor}<div className={layout === 'side' ? 'lg:sticky lg:top-0 lg:self-start' : ''}>{view}</div></div>;
 }

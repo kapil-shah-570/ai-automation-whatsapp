@@ -27,6 +27,10 @@ const schema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().positive().default(7),
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex chars'),
   MULTI_TENANT: bool('true'),
+  /** New signups wait until the ADMIN_EMAIL account (or a super admin) accepts them. false = they start working at once. */
+  SIGNUP_APPROVAL: bool('true'),
+  /** Look up whether contacts' email domains can receive email (DNS only, nothing is sent). */
+  EMAIL_CHECK_DNS: bool('true'),
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: z.coerce.number().default(587),
   SMTP_SECURE: bool(),

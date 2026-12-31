@@ -188,7 +188,7 @@ describe('campaigns', () => {
     await CustomerModel.updateMany({ _id: { $in: ids } }, { $addToSet: { tags: tag } });
 
     const est = await request(app).post('/api/v1/campaigns/estimate').set(auth(token)).send({ channel: 'email', audience: { type: 'rules', rules: { match: 'all', conditions: [{ field: 'tags', operator: 'in', value: [tag] }] } } });
-    expect(est.body.data).toEqual({ total: 4, reachable: 3, optedIn: 2 });
+    expect(est.body.data).toEqual({ total: 4, reachable: 3, optedIn: 2, badEmail: 0, riskyEmail: 0 });
 
     const c = await request(app).post('/api/v1/campaigns').set(auth(token)).send({
       name: 'Spring sale', channel: 'email', respectQuietHours: false, throttlePerMinute: 1000,
