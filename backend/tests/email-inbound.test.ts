@@ -242,6 +242,8 @@ describe('support mailbox auto-reply', () => {
     await waitFor(async () => sentMail.some((m) => m.to === email));
     expect(sentMail.find((m) => m.to === email)!.text).toContain('Monday to Friday');
     const customer = await CustomerModel.findOne({ organizationId: orgId, email }).lean();
+    // The log is written just after the email is queued.
+    await waitFor(async () => !!(await AiInteractionModel.exists({ organizationId: orgId, customerId: customer!._id })));
     const log = await AiInteractionModel.findOne({ organizationId: orgId, customerId: customer!._id }).lean();
     expect(log?.action).toBe('auto_sent');
     expect(log!.input!.length).toBeLessThanOrEqual(8000);

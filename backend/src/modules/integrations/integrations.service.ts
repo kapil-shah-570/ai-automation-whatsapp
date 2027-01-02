@@ -4,6 +4,7 @@ import { encryptJson, maskSecret, tryDecryptJson } from '../../common/utils/cryp
 import { assertSameKey, DIFFERENT_KEY, hasDifferentKey } from './key-guard';
 import { BadRequest, IntegrationNotConfigured, NotFound } from '../../common/errors';
 import { logger } from '../../common/logger';
+import { bus } from '../../events/bus';
 import { pageMeta, toSkip } from '../../common/utils/pagination';
 import { notify } from '../notifications/notifications.service';
 
@@ -120,6 +121,7 @@ export const upsertIntegration = async (orgId: string, actorId: string, provider
   ).select('+credentials').lean();
   await logIntegration(orgId, provider, 'connect', result.ok, result.message);
   if (result.ok) await def.afterConnect?.(orgId);
+  if (result.ok && def.category === 'ai') bus.emit('ai.changed', { organizationId: orgId });
   return { integration: toPublic(doc!, creds), test: result };
 };
 

@@ -11,6 +11,8 @@ import { resolveSegmentRules } from '../customers/customers.service';
 import { registerApprovalHandler, cancelApprovalsFor } from '../approvals/approvals.service';
 import { notify } from '../notifications/notifications.service';
 import { AiProviderError } from '../ai/ai.client';
+import { handOverUnanswered } from '../ai/support.service';
+import { ConversationModel } from '../conversations/conversation.model';
 import { AppError } from '../../common/errors';
 import { logger } from '../../common/logger';
 import { enqueue, getQueue, QUEUES } from '../../queue/queues';
@@ -54,6 +56,22 @@ const orgTz = async (orgId: string) => ((await OrganizationModel.findById(orgId)
 export const conditionSubject = (customer: LeanCustomer | null, trigger: Record<string, unknown>, vars: Record<string, unknown>, tz: string) => ({
   ...(customer ?? {}), trigger, vars, now: localNow(tz),
 });
+
+/**
+ * On a customer, lastInboundAt is their last WhatsApp message (it decides WhatsApp's 24-hour window). A workflow that asks
+ * "did they reply?" means a reply on any channel, so an email counts too.
+ */
+const withLastReply = async (orgId: string, customer: LeanCustomer | null, conds: Conditions | undefined) => {
+  if (!customer || !conds?.conditions.some((c) => c.field === 'lastInboundAt')) return customer;
+  const last = await ConversationModel.findOne({ organizationId: orgId, customerId: customer._id, lastInboundAt: { $ne: null } }).sort({ lastInboundAt: -1 }).select('lastInboundAt').lean();
+  const times = [customer.lastInboundAt, last?.lastInboundAt].filter(Boolean).map((d) => new Date(d as Date).getTime());
+  return times.length ? { ...customer, lastInboundAt: new Date(Math.max(...times)) } : customer;
+};
+
+/** A workflow that answers each WhatsApp message with AI and never pauses: every message needs its own run, also when two arrive together. */
+const answersEachMessage = (def: Definition) => def.trigger.type === 'whatsapp.message_received'
+  && def.steps.some((s) => s.type === 'generate_ai_response' && s.config.mode === 'send_if_confident')
+  && !def.steps.some((s) => s.type === 'wait' || s.type === 'request_approval');
 
 export const conditionsMatch = async (orgId: string, conds: Conditions | undefined, subject: Record<string, unknown>, customerId?: string) => {
   if (!conds) return true;
@@ -139,7 +157,7 @@ export const startRun = async (wf: WorkflowLean, o: StartOpts): Promise<{ run?: 
   if (o.customerId) {
     customer = await CustomerModel.findOne({ _id: o.customerId, organizationId: orgId, archivedAt: null }).lean<LeanCustomer>({ flattenMaps: true });
     if (!customer) return { skipped: 'customer_not_found' };
-    if (await WorkflowRunModel.exists({ workflowId: wfId, customerId: o.customerId, status: { $in: ACTIVE } })) return { skipped: 'already_in_progress' };
+    if (!answersEachMessage(def) && await WorkflowRunModel.exists({ workflowId: wfId, customerId: o.customerId, status: { $in: ACTIVE } })) return { skipped: 'already_in_progress' };
     if (!o.manual) {
       const s = wf.settings ?? {};
       const prior = s.allowReentry
@@ -149,7 +167,7 @@ export const startRun = async (wf: WorkflowLean, o: StartOpts): Promise<{ run?: 
     }
   }
   const payload = { type: o.triggerType, ...o.payload };
-  const subject = conditionSubject(customer, payload, {}, await orgTz(orgId));
+  const subject = conditionSubject(await withLastReply(orgId, customer, def.conditions), payload, {}, await orgTz(orgId));
   if (!(await conditionsMatch(orgId, def.conditions, subject, o.customerId))) return { skipped: 'conditions_not_met' };
   const first = def.steps[0];
   if (!first) return { skipped: 'no_steps' };
@@ -199,6 +217,11 @@ const failRun = async (run: RunDoc, step: Step, message: string) => {
     title: `Workflow failed: ${run.workflowName}`, body: `Step "${step.name ?? step.id}" failed: ${message.slice(0, 300)}`,
     link: `/automation/runs/${run._id}`, dedupeKey: `wf-run-failed-${run._id}-${run.retries}`,
   });
+  // The AI could not answer a customer's message: nobody else will, so the team takes over.
+  const { conversationId, messageId } = (run.trigger.payload ?? {}) as { conversationId?: unknown; messageId?: unknown };
+  if (answersEachMessage(run.definition) && typeof conversationId === 'string' && typeof messageId === 'string') {
+    await handOverUnanswered(orgId, conversationId, messageId, `AI unavailable: ${message.slice(0, 300)}`).catch((err) => logger.error({ err, runId: String(run._id) }, 'Hand-over after a failed workflow did not work'));
+  }
   // Lets "failed automation" workflows react (template E). Chain guard stops a failing handler from looping.
   bus.emit('custom.event', {
     organizationId: orgId, name: 'workflow.failed', eventId: `${run._id}:${run.retries}`, customerId: run.customerId ? String(run.customerId) : undefined,
@@ -301,7 +324,7 @@ export const processStep = async (job: Job<StepJob>, token?: string) => {
       let next: string | null;
       let log: Record<string, unknown>;
       if (step.type === 'branch') {
-        const ok = await conditionsMatch(orgId, step.config, conditionSubject(customer, trigger, vars, tz), customer ? String(customer._id) : undefined);
+        const ok = await conditionsMatch(orgId, step.config, conditionSubject(await withLastReply(orgId, customer, step.config), trigger, vars, tz), customer ? String(customer._id) : undefined);
         const target = ok ? step.onTrue : step.onFalse;
         next = target === undefined ? nextOf(def.steps, step) : target;
         log = { stepId: step.id, type: step.type, name: step.name, status: 'success', output: { result: ok, next }, attempt, startedAt: t0, finishedAt: new Date() };

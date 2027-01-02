@@ -8,14 +8,14 @@ import { ThemeToggle } from './theme-toggle';
 export function SiteFooter() {
   const year = new Date().getFullYear();
   return (
-    <footer className="border-t border-default">
-      <Container className="grid gap-14 py-16 sm:py-20 lg:grid-cols-[1.3fr_2fr]">
+    <footer className="border-t border-default print:hidden">
+      <Container className="grid gap-14 py-16 sm:py-20 lg:grid-cols-[1fr_2.4fr]">
         <div>
           <SiteLogo />
           <p className="mt-6 max-w-sm font-display text-2xl leading-snug">{SITE.tagline}.</p>
           {SITE.contact.email && <a href={`mailto:${SITE.contact.email}`} className="mt-6 inline-block text-sm text-muted underline decoration-[var(--border)] underline-offset-4 hover:text-default">{SITE.contact.email}</a>}
         </div>
-        <div className="grid grid-cols-2 gap-10 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-8 gap-y-10 sm:grid-cols-4">
           {SITE_FOOTER.map((col) => (
             <div key={col.title}>
               <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">{col.title}</p>

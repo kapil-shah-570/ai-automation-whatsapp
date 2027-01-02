@@ -19,7 +19,7 @@ const SECTIONS: { category: IntegrationCatalogItem['category']; title: string; t
   { category: 'messaging', title: 'WhatsApp', text: 'Receive and answer WhatsApp messages and send campaigns.' },
   { category: 'email', title: 'Send emails', text: 'Connect Gmail, cPanel or any other email, as many as you like. For thousands of emails a day, use Amazon SES or Resend.' },
   { category: 'inbox', title: 'Receive emails', text: 'Let the AI read and answer your support inbox.' },
-  { category: 'ai', title: 'AI', text: 'Connect one or more: OpenAI, Google Gemini or Meta AI. Choose which one replies to customers on the AI Auto-Reply page.' },
+  { category: 'ai', title: 'AI', text: 'Connect one or more: OpenAI, Google Gemini, Grok, Meta AI or another. Choose which one replies to customers on the AI Auto-Reply page.' },
   { category: 'social', title: 'Social media', text: 'Publish posts to your pages.' },
   { category: 'automation', title: 'Automation (optional)', text: 'Only if you also use n8n. The built-in automation works without it.' },
   { category: 'leads', title: 'Lead Finder (optional)', text: 'Paid keys for more business results. The free OpenStreetMap search works without them.' },

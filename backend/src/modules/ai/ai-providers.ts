@@ -1,7 +1,7 @@
 import { env } from '../../config/env';
 
 /** AI services an organization can connect. Each one can do some of the AI jobs. */
-export const AI_PROVIDERS = ['openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible'] as const;
+export const AI_PROVIDERS = ['openai', 'gemini', 'grok', 'meta_ai', 'ollama', 'openai_compatible'] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 /** What an organization (or the platform) prefers: a specific provider, or "auto" = first one available. */
 export const AI_CHOICES = ['auto', ...AI_PROVIDERS] as const;
@@ -21,9 +21,13 @@ export interface ProviderInfo {
   label: string;
   baseUrl: string;
   can: Record<AiPurpose, boolean>;
+  /** Room for a whole (small) knowledge base in one question: read completely when there is no search by meaning. */
+  readsWholeKnowledge?: boolean;
   /** Platform key and default models from the server's .env. */
   platform: () => { apiKey: string; chatModel: string; embeddingModel: string; transcriptionModel: string; baseUrl: string };
 }
+
+export const GROK_BASE_URL = 'https://api.grok.com/v1';
 
 export const PROVIDER_INFO: Record<AiProvider, ProviderInfo> = {
   openai: {
@@ -36,6 +40,12 @@ export const PROVIDER_INFO: Record<AiProvider, ProviderInfo> = {
     label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     can: { chat: true, reply: true, vision: true, embed: true, transcribe: true },
     platform: () => ({ apiKey: env.GEMINI_API_KEY, chatModel: currentGeminiModel(env.GEMINI_CHAT_MODEL), embeddingModel: env.GEMINI_EMBEDDING_MODEL, transcriptionModel: currentGeminiModel(env.GEMINI_TRANSCRIPTION_MODEL), baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }),
+  },
+  grok: {
+    // xAI's OpenAI-compatible API. No embedding model is offered; speech to text has its own address (/stt).
+    label: 'Grok (xAI)', baseUrl: GROK_BASE_URL,
+    can: { chat: true, reply: true, vision: true, embed: false, transcribe: true }, readsWholeKnowledge: true,
+    platform: () => ({ apiKey: env.XAI_API_KEY, chatModel: env.XAI_CHAT_MODEL, embeddingModel: '', transcriptionModel: 'grok-voice-transcribe-2.0', baseUrl: GROK_BASE_URL }),
   },
   meta_ai: {
     // Meta's Llama API, OpenAI-compatible. Llama 4 reads images; there is no embedding or speech model.
@@ -65,10 +75,18 @@ export const currentGeminiModel = (model: string) => {
   return !old ? model : old[1] === 'pro' ? 'gemini-3.5-flash' : 'gemini-3.5-flash-lite';
 };
 
+/**
+ * Length limits for Grok. It "thinks" before answering, for long by default: keep that short so customers get quick
+ * replies. max_completion_tokens counts only the visible answer. The 4.20 models do not accept an effort setting.
+ */
+export const grokLimits = (model: string, maxTokens: number) => ({
+  max_completion_tokens: maxTokens, ...(/^grok-(4\.[3-9](?!\d)|[5-9])/.test(model) ? { reasoning_effort: 'low' } : {}),
+});
+
 /** These answer JSON reliably only when asked in the instructions (no response_format support everywhere). */
 export const PROMPT_JSON_PROVIDERS: AiProvider[] = ['meta_ai', 'openai_compatible'];
 /** Local models can be slow on a small machine: allow longer before giving up. */
 export const SLOW_PROVIDERS: AiProvider[] = ['ollama'];
 
 /** Order tried in "auto": the most complete first. */
-export const AUTO_ORDER: AiProvider[] = ['openai', 'gemini', 'meta_ai', 'openai_compatible', 'ollama'];
+export const AUTO_ORDER: AiProvider[] = ['openai', 'gemini', 'grok', 'meta_ai', 'openai_compatible', 'ollama'];

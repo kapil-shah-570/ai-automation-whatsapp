@@ -12,7 +12,7 @@ export function HeaderShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('scroll', on);
   }, []);
   return (
-    <header className={cn('sticky top-0 z-40 border-b transition-colors duration-300', scrolled ? 'border-default bg-[color-mix(in_srgb,var(--bg)_86%,transparent)] backdrop-blur-md' : 'border-transparent bg-transparent')}>
+    <header className={cn('sticky top-0 z-40 border-b print:hidden transition-colors duration-300', scrolled ? 'border-default bg-[color-mix(in_srgb,var(--bg)_86%,transparent)] backdrop-blur-md' : 'border-transparent bg-transparent')}>
       {children}
     </header>
   );

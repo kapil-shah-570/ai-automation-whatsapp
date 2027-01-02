@@ -1,4 +1,4 @@
-/** Parts shared by every public page (home, about, services, contact). One component per file. */
+/** Parts shared by every public page (home, about, services, contact, help, FAQ and policies). One component per file. */
 export { SiteHeader } from './layout/site-header';
 export { SiteFooter } from './layout/site-footer';
 export { SiteLogo } from './layout/site-logo';
@@ -16,3 +16,9 @@ export { CtaSection } from './sections/cta-section';
 export { CheckList } from './sections/check-list';
 export { FaqList, type FaqItem } from './sections/faq-list';
 export { FaqSection } from './sections/faq-section';
+export { PolicyPage } from './docs/policy-page';
+export { DocsPage } from './docs/docs-page';
+export { Breadcrumbs } from './docs/breadcrumbs';
+export { BackToTop } from './docs/back-to-top';
+export { JsonLd } from './docs/json-ld';
+export type { Block, DocGroup, DocItem, DocSection } from './docs/types';

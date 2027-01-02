@@ -1,8 +1,10 @@
 import { Types } from 'mongoose';
-import { chatJson, type ChatMessage } from './ai.client';
+import { chatJson, tryResolveAiConfig, type ChatMessage } from './ai.client';
+import { PROVIDER_INFO } from './ai-providers';
 import { AiInteractionModel } from './ai-interaction.model';
-import { searchKnowledge, type RetrievedChunk } from '../knowledge-base/knowledge.service';
+import { readWholeKnowledge, searchKnowledge, type RetrievedChunk } from '../knowledge-base/knowledge.service';
 import { OrganizationModel } from '../organizations/organization.model';
+import { WorkflowRunModel } from '../automation/workflow.model';
 import { ConversationModel } from '../conversations/conversation.model';
 import { MessageModel } from '../conversations/message.model';
 import { CustomerModel } from '../customers/customer.model';
@@ -166,6 +168,20 @@ const trainedMany = async (orgId: string, texts: string[], channel: SupportChann
   return [...best.values()].sort((a, b) => b.score - a.score).slice(0, 4);
 };
 
+/**
+ * Without search by meaning, an answer written with other words (or in another language) than the question would be
+ * missed. An AI with enough room (Grok) then reads the whole knowledge base: the parts found by words first, then the rest.
+ */
+const withWholeKnowledge = async (orgId: string, found: RetrievedChunk[]) => {
+  const ai = await tryResolveAiConfig(orgId, 'reply');
+  const all = ai && PROVIDER_INFO[ai.provider].readsWholeKnowledge ? await readWholeKnowledge(orgId) : null;
+  if (!all) return found;
+  const have = new Set(found.map((c) => c.chunkId));
+  return [...found, ...all.filter((c) => !have.has(c.chunkId))];
+};
+/** Trust in an answer that names a part the word search had missed: enough for "Balanced", not for "Careful". */
+const CITED_CONF = 0.75;
+
 const NINETY_DAYS = 90 * 86_400_000;
 
 /**
@@ -186,7 +202,7 @@ export const generateSupportAnswer = async (orgId: string, question: string, his
     searchMany(orgId, uniq([question, ...(analysis?.search ?? []), ...(analysis?.questions.slice(0, 1) ?? [])]).slice(0, 4)),
     ctx.ai.learnFromChats ? recallMemory(orgId, analysis?.questions.join(' ') || question, 3) : Promise.resolve([] as Recalled[]),
   ]);
-  const chunks = retrieval.results;
+  const chunks = await withWholeKnowledge(orgId, retrieval.results);
   const r = await chatJson<{ reply?: string; intent?: string; confidence?: number; escalate?: boolean; escalation_reason?: string | null; used_sources?: number[] }>(orgId, [
     { role: 'system', content: buildPrompt(ctx, { chunks, channel, firstName: opts.customerName?.trim().split(/\s+/)[0], trained, memory, analysis }) },
     ...history.slice(-10),
@@ -198,7 +214,7 @@ export const generateSupportAnswer = async (orgId: string, question: string, his
   const used = (d.used_sources ?? []).map((n) => chunks[n - 1]).filter(Boolean) as RetrievedChunk[];
   const top = chunks[0]?.score ?? 0;
   // Calibrate the model's self-reported confidence with retrieval evidence: no grounding → low confidence.
-  const kbConf = chunks.length ? Math.min(1, Math.max(0, (top - 0.2) / 0.5)) : 0;
+  const kbConf = Math.max(chunks.length ? Math.min(1, Math.max(0, (top - 0.2) / 0.5)) : 0, used.some((c) => c.score === 0) ? CITED_CONF : 0);
   // A trained answer that fits the question is strong grounding (the business wrote it for exactly this).
   const trainedConf = trained[0] ? (trained[0].strong ? 0.95 : Math.min(0.8, trained[0].score)) : 0;
   // A recent, close past reply from the team is decent grounding; an old or loose one less so.
@@ -228,14 +244,14 @@ export const generateSupportAnswer = async (orgId: string, question: string, his
     reply: safe.text, intent, confidence, retrievalScore: top, escalate, escalationReason, analysis,
     sources: [
       ...trained.slice(0, 2).map((t) => ({ documentId: String(t.answer._id), type: 'trained' as const, title: `Trained answer: ${t.answer.question}`.slice(0, 200), score: t.score })),
-      ...(used.length ? used : chunks.slice(0, 2)).map((c) => ({ documentId: c.documentId, title: c.title, score: c.score })),
+      ...(used.length ? used : chunks.filter((c) => c.score > 0).slice(0, 2)).map((c) => ({ documentId: c.documentId, title: c.title, score: c.score })),
       ...memory.slice(0, 2).map((m) => ({ documentId: m.id, type: 'memory' as const, title: `Past ${m.learnedFrom === 'ai' ? 'AI' : 'team'} reply: ${m.question}`.slice(0, 200), score: m.score })),
     ],
     model: r.model, usage: { promptTokens: r.usage.promptTokens + pre.promptTokens, completionTokens: r.usage.completionTokens + pre.completionTokens, embeddingTokens: retrieval.tokens }, latencyMs: Date.now() - started,
   };
 };
 
-const historyFor = async (conversationId: string, excludeMessageId?: string | string[]): Promise<ChatMessage[]> => {
+export const historyFor = async (conversationId: string, excludeMessageId?: string | string[]): Promise<ChatMessage[]> => {
   const exclude = Array.isArray(excludeMessageId) ? excludeMessageId : excludeMessageId ? [excludeMessageId] : [];
   const msgs = await MessageModel.find({ conversationId, ...(exclude.length ? { _id: { $nin: exclude } } : {}), status: { $nin: ['blocked', 'failed', 'cancelled'] } }).sort({ createdAt: -1, _id: -1 }).limit(10).select('organizationId direction body type template interactive media source').lean();
   // Campaign and template messages have no stored text: rebuild what the customer saw, so a reply to a bulk
@@ -272,7 +288,36 @@ export const draftForConversation = async (orgId: string, conversationId: string
   return { interactionId: String(rec._id), reply: a.reply, confidence: a.confidence, intent: a.intent, escalate: a.escalate, escalationReason: a.escalationReason, sources: a.sources };
 };
 
-/** Job: AI auto-reply to an inbound WhatsApp message, subject to org policy. */
+/**
+ * Looked at again after the AI has written its answer (that takes seconds): a person may have taken over, or the customer
+ * wrote again. The newer message has its own job, which answers everything still open; sending now would make that job
+ * believe the newer message was answered.
+ */
+export const changedMeanwhile = async (conversationId: string, messageId: string): Promise<'human_mode' | 'superseded' | null> => {
+  const [convo, latest] = await Promise.all([
+    ConversationModel.findById(conversationId).select('mode').lean(),
+    MessageModel.findOne({ conversationId, direction: 'inbound' }).sort({ createdAt: -1, _id: -1 }).select('_id').lean(),
+  ]);
+  if (convo?.mode !== 'ai') return 'human_mode';
+  return latest && String(latest._id) !== messageId ? 'superseded' : null;
+};
+
+/** An automation with an "answer with AI" step is handling this message: a second answer from here would reach the customer too. */
+export const workflowAnswers = (orgId: string, messageId: string, customerId: string) => WorkflowRunModel.exists({
+  organizationId: orgId, customerId, 'trigger.payload.messageId': messageId, status: { $nin: ['failed', 'cancelled'] },
+  'definition.steps': { $elemMatch: { type: 'generate_ai_response', 'config.mode': 'send_if_confident' } },
+});
+
+/** An automation could not answer a customer's message: the team is alerted and the customer is told to wait, unless someone already replied. */
+export const handOverUnanswered = async (orgId: string, conversationId: string, messageId: string, reason: string) => {
+  const convo = await ConversationModel.findOne({ _id: conversationId, organizationId: orgId }).lean();
+  if (!convo || convo.mode !== 'ai') return false;
+  if (await MessageModel.exists({ conversationId, direction: 'outbound', _id: { $gt: messageId }, source: { $in: ['agent', 'ai'] } })) return false;
+  await escalateConversation(orgId, conversationId, reason, { messageId });
+  await sendHoldingReply(orgId, await orgContext(orgId), convo, messageId);
+  return true;
+};
+
 /** Best effort: blue ticks + "typing…" on the customer's phone while the AI writes. Never blocks the reply. */
 const showTyping = async (orgId: string, messageId: string) => {
   try {
@@ -285,7 +330,8 @@ const showTyping = async (orgId: string, messageId: string) => {
   }
 };
 
-export const autoReply = async (data: { organizationId: string; conversationId: string; messageId: string }) => {
+/** Job: AI auto-reply to an inbound WhatsApp message, subject to org policy. */
+export const autoReply = async (data: { organizationId: string; conversationId: string; messageId: string }, opts: { lastAttempt?: boolean } = {}) => {
   const orgId = data.organizationId;
   const ctx = await orgContext(orgId);
   if (!ctx.ai.autoReplyEnabled) return { skipped: 'auto_reply_disabled' };
@@ -298,6 +344,7 @@ export const autoReply = async (data: { organizationId: string; conversationId: 
   // Inbound createdAt is the customer's send time (from WhatsApp), so compare insertion order (_id) to find replies written after we received it.
   const already = await MessageModel.exists({ conversationId: convo._id, direction: 'outbound', _id: { $gt: latest._id }, source: { $in: ['agent', 'ai'] } });
   if (already) return { skipped: 'already_answered' };
+  if (await workflowAnswers(orgId, data.messageId, String(convo.customerId))) return { skipped: 'answered_by_workflow' };
   // Answer the whole unanswered burst at once, like a person reading all new messages before replying.
   const lastOut = await MessageModel.findOne({ conversationId: convo._id, direction: 'outbound', source: { $in: ['agent', 'ai'] } }).sort({ _id: -1 }).select('_id').lean();
   const burst = await MessageModel.find({ conversationId: convo._id, direction: 'inbound', ...(lastOut ? { _id: { $gt: lastOut._id } } : {}) }).sort({ _id: -1 }).limit(5).select('_id body type media').lean();
@@ -341,11 +388,13 @@ export const autoReply = async (data: { organizationId: string; conversationId: 
     const e = err as { code?: string; retryable?: boolean; message: string };
     await record(orgId, 'support_reply', null, { conversationId: convo._id, customerId: convo.customerId, input: question, action: 'error', error: e.message });
     if (e.code === 'INTEGRATION_NOT_CONFIGURED') return { skipped: 'ai_not_configured' };
-    if (e.retryable) throw err;
+    if (e.retryable && !opts.lastAttempt) throw err; // tried again by the queue; after the last try the team takes over
     await escalateConversation(orgId, String(convo._id), `AI unavailable: ${e.message}`, { messageId: data.messageId });
     await sendHoldingReply(orgId, ctx, convo, data.messageId);
     return { escalated: 'ai_error' };
   }
+  const changed = await changedMeanwhile(String(convo._id), data.messageId);
+  if (changed) return { skipped: changed };
   await ConversationModel.updateOne({ _id: convo._id }, { intent: a.intent });
   if (a.escalate || !a.reply) {
     await record(orgId, 'support_reply', a, { conversationId: convo._id, customerId: convo.customerId, input: question, action: 'escalated' });
@@ -397,7 +446,7 @@ const sendHoldingReply = async (orgId: string, ctx: Awaited<ReturnType<typeof or
 const claimHolding = (conversationId: string) => claimOnce(handoffClaimKey(conversationId), 12 * 3600);
 
 /** Job: AI reply to an inbound customer email, in the same thread, subject to org policy and loop protection. */
-export const autoReplyEmail = async (data: { organizationId: string; conversationId: string; messageId: string }) => {
+export const autoReplyEmail = async (data: { organizationId: string; conversationId: string; messageId: string }, opts: { lastAttempt?: boolean } = {}) => {
   const orgId = data.organizationId;
   const ctx = await orgContext(orgId);
   if (!ctx.ai.emailAutoReplyEnabled) return { skipped: 'email_auto_reply_disabled' };
@@ -445,11 +494,13 @@ export const autoReplyEmail = async (data: { organizationId: string; conversatio
     const e = err as { code?: string; retryable?: boolean; message: string };
     await record(orgId, 'support_reply', null, { conversationId: convo._id, customerId: convo.customerId, input: question, action: 'error', error: e.message });
     if (e.code === 'INTEGRATION_NOT_CONFIGURED') return { skipped: 'ai_not_configured' };
-    if (e.retryable) throw err;
+    if (e.retryable && !opts.lastAttempt) throw err; // tried again by the queue; after the last try the team takes over
     await escalateConversation(orgId, String(convo._id), `AI unavailable: ${e.message}`, { messageId: data.messageId });
     await sendHoldingReply(orgId, ctx, convo, data.messageId);
     return { escalated: 'ai_error' };
   }
+  const changed = await changedMeanwhile(String(convo._id), data.messageId);
+  if (changed) return { skipped: changed };
   await ConversationModel.updateOne({ _id: convo._id }, { intent: a.intent });
   if (a.escalate || !a.reply) {
     await record(orgId, 'support_reply', a, { conversationId: convo._id, customerId: convo.customerId, input: question, action: 'escalated' });

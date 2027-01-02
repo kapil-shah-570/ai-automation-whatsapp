@@ -1,14 +1,15 @@
-import type { Metadata } from 'next';
 import { ArrowLink, CtaSection, FaqSection, PageHero, StartLink } from '@/components/marketing';
+import { pageMetadata } from '@/lib/page-metadata';
 import { SERVICES_FAQ } from './_lib/services-content';
 import { OnboardingProcess } from './_components/onboarding-process';
 import { ServiceLedger } from './_components/service-ledger';
 import { ServicesIndex } from './_components/services-index';
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
+  path: '/services',
   title: 'Services',
   description: 'WhatsApp automation, AI auto-reply, email campaigns, Lead Finder, CRM, workflows, social media and reports in one platform.',
-};
+});
 
 /** Services page. */
 export default function ServicesPage() {

@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
-import { CtaSection, FaqSection } from '@/components/marketing';
+import { CtaSection, FaqSection, JsonLd } from '@/components/marketing';
+import { SITE } from '@/config/site';
+import { pageMetadata } from '@/lib/page-metadata';
 import { HOME_FAQ } from './_lib/home-content';
 import { FeatureIndex } from './_components/feature-index';
 import { HomeHero } from './_components/home-hero';
@@ -10,15 +12,15 @@ import { TrustSection } from './_components/trust-section';
 import { UseCases } from './_components/use-cases';
 import { WorksWith } from './_components/works-with';
 
-export const metadata: Metadata = {
-  title: { absolute: 'AutomateAI · Every customer message, answered' },
-  description: 'AI replies on WhatsApp and email from what your business knows, a shared team inbox, Lead Finder and campaigns. Your team takes over when the AI is unsure.',
-};
+const TITLE = 'AutomateAI · Every customer message, answered';
+const page = pageMetadata({ path: '/', title: TITLE, description: 'AI replies on WhatsApp and email from what your business knows, a shared team inbox, Lead Finder and campaigns. Your team takes over when the AI is unsure.' });
+export const metadata: Metadata = { ...page, title: { absolute: TITLE }, openGraph: { ...page.openGraph, title: TITLE }, twitter: { ...page.twitter, title: TITLE } };
 
 /** Home page. */
 export default function HomePage() {
   return (
     <>
+      <JsonLd data={{ '@type': 'WebSite', name: SITE.name, url: SITE.url, description: SITE.description }} />
       <HomeHero />
       <WorksWith />
       <ProblemSection />

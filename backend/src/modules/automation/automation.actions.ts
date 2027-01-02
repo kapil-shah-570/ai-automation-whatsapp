@@ -10,7 +10,11 @@ import { createTask } from '../crm/crm.service';
 import { notify } from '../notifications/notifications.service';
 import { requestApproval } from '../approvals/approvals.service';
 import { chatJson } from '../ai/ai.client';
-import { generateSupportAnswer } from '../ai/support.service';
+import { changedMeanwhile, generateSupportAnswer, historyFor } from '../ai/support.service';
+import { messageTextForAi } from '../ai/media-understanding';
+import { ConversationModel } from '../conversations/conversation.model';
+import { MessageModel } from '../conversations/message.model';
+import { WorkflowRunModel } from './workflow.model';
 import { AiInteractionModel } from '../ai/ai-interaction.model';
 import { escalateConversation } from '../conversations/conversations.service';
 import { createGenerated, submitContent } from '../ai-marketing/marketing.service';
@@ -53,6 +57,38 @@ export const templateVars = (ctx: Pick<ExecContext, 'customer' | 'trigger' | 'va
 });
 const render = (ctx: ExecContext, s: string) => renderTemplate(s, templateVars(ctx));
 const renderHtml = (ctx: ExecContext, s: string) => renderTemplate(s, templateVars(ctx), escapeHtml);
+
+/**
+ * The chat an AI answer goes to, when the workflow was started by a customer's WhatsApp message: what was said before, and a
+ * reason not to answer (a person is handling it, or it was answered already).
+ */
+const openChat = async (ctx: ExecContext) => {
+  const { conversationId, messageId } = ctx.trigger;
+  if (typeof conversationId !== 'string' || typeof messageId !== 'string') return null;
+  const chat = { conversationId, messageId, earlier: [] as string[], history: [] as Awaited<ReturnType<typeof historyFor>>, skip: undefined as string | undefined, message: await MessageModel.findOne({ _id: messageId, organizationId: ctx.orgId }).select('_id body type media').lean() };
+  const convo = await ConversationModel.findOne({ _id: conversationId, organizationId: ctx.orgId }).select('mode').lean();
+  if (!convo) return null;
+  if (convo.mode !== 'ai') return { ...chat, skip: HUMAN };
+  if (chat.message?.type === 'reaction') return { ...chat, skip: 'A reaction needs no answer' };
+  const replied = { conversationId, direction: 'outbound' as const, source: { $in: ['agent' as const, 'ai' as const] }, workflowRunId: { $ne: new Types.ObjectId(ctx.runId) } };
+  if (await MessageModel.exists({ ...replied, _id: { $gt: messageId } })) return { ...chat, skip: 'This message was already answered' };
+  const last = await MessageModel.findOne({ ...replied, _id: { $lt: messageId } }).sort({ _id: -1 }).select('_id').lean();
+  const open = await MessageModel.find({ conversationId, direction: 'inbound', type: 'text', _id: { $lt: messageId, ...(last ? { $gt: last._id } : {}) }, createdAt: { $gte: new Date(Date.now() - 10 * 60_000) } }).sort({ _id: -1 }).limit(4).select('_id body').lean();
+  chat.earlier = open.reverse().map((m) => String(m.body ?? '').trim()).filter(Boolean);
+  chat.history = await historyFor(conversationId, [messageId, ...open.map((m) => String(m._id))]);
+  return chat;
+};
+const HUMAN = 'A person on your team is handling this conversation';
+
+/** Checked again once the answer is written. A newer message is left to its own run of this workflow, which answers both. */
+const stillMine = async (ctx: ExecContext, chat: { conversationId: string; messageId: string }) => {
+  const changed = await changedMeanwhile(chat.conversationId, chat.messageId);
+  if (changed === 'human_mode') return HUMAN;
+  if (changed !== 'superseded') return undefined;
+  const newer = await MessageModel.find({ conversationId: chat.conversationId, direction: 'inbound', _id: { $gt: chat.messageId } }).select('_id').limit(20).lean();
+  const own = await WorkflowRunModel.exists({ workflowId: ctx.workflowId, customerId: ctx.customer?._id, 'trigger.payload.messageId': { $in: newer.map((m) => String(m._id)) }, status: { $nin: ['failed', 'cancelled'] } });
+  return own ? 'The customer wrote again: the newer message is answered instead' : undefined;
+};
 
 const needCustomer = (ctx: ExecContext) => {
   if (!ctx.customer) throw Unprocessable('This step needs a customer, but the run has none');
@@ -107,9 +143,16 @@ const executors: { [K in Step['type']]: Exec<K> } = {
   },
 
   generate_ai_response: async (ctx, step) => {
-    const question = render(ctx, step.config.input).trim();
-    if (!question) throw Unprocessable('Nothing to answer: the input is empty');
-    const a = await generateSupportAnswer(ctx.orgId, question);
+    const chat = step.config.mode === 'send_if_confident' ? await openChat(ctx) : null;
+    if (chat?.skip) return { skipped: chat.skip, output: { action: 'skipped', reason: chat.skip } };
+    // A voice note, photo or document has no text of its own: it is transcribed or described first.
+    const input = render(ctx, step.config.input).trim() || (chat?.message ? ((await messageTextForAi(ctx.orgId, chat.message)) ?? '').trim() : '');
+    if (!input) throw Unprocessable('Nothing to answer: the input is empty');
+    // Messages sent just before this one and still without an answer are answered together with it.
+    const question = [...(chat?.earlier ?? []), input].join('\n');
+    const a = await generateSupportAnswer(ctx.orgId, question, chat?.history ?? [], { customerName: chat ? ctx.customer?.fullName : undefined });
+    const late = chat ? await stillMine(ctx, chat) : undefined;
+    if (late) return { skipped: late, output: { action: 'skipped', reason: late } };
     const vars = { aiReply: a.reply, aiIntent: a.intent, aiConfidence: a.confidence, aiEscalate: a.escalate };
     const conversationId = typeof ctx.trigger.conversationId === 'string' ? ctx.trigger.conversationId : undefined;
     let action: 'drafted' | 'auto_sent' | 'escalated' | 'blocked' = 'drafted';
@@ -117,7 +160,7 @@ const executors: { [K in Step['type']]: Exec<K> } = {
     if (step.config.mode === 'send_if_confident') {
       if (a.escalate) {
         action = 'escalated';
-        if (conversationId) await escalateConversation(ctx.orgId, conversationId, a.escalationReason ?? 'AI escalation from workflow');
+        if (conversationId) await escalateConversation(ctx.orgId, conversationId, a.escalationReason ?? 'AI escalation from workflow', { messageId: chat?.messageId });
       } else {
         const c = needCustomer(ctx);
         sent = messageResult(await queueWhatsAppMessage({

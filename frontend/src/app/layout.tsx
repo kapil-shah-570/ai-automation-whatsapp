@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { Providers } from '@/components/layout/providers';
+import { SITE } from '@/config/site';
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE.url),
   title: { default: 'AutomateAI', template: '%s · AutomateAI' },
   description: 'AI-powered business automation: CRM, WhatsApp, email, social, and workflows.',
 };
@@ -12,7 +14,7 @@ const themeScript = `try{var t=JSON.parse(localStorage.getItem('aba-ui')||'{}').
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
       <body><Providers>{children}</Providers></body>
     </html>

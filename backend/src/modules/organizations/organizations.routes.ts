@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { AI_CHOICES } from '../ai/ai-providers';
+import { bus } from '../../events/bus';
 import { z } from 'zod';
 import { isValidTimezone } from '../../common/utils/timezone';
 import { recheckDeferredCampaigns } from '../campaigns/campaigns.service';
@@ -67,6 +68,7 @@ organizationsRouter.patch('/current', authorize('settings:manage'), validate({ b
   const changed = Object.keys(flatten(req.body));
   await audit(req, 'organization.updated', 'organization', String(org._id), { fields: changed });
   if (changed.some((k) => k === 'settings.timezone' || k.startsWith('settings.messaging.quietHours'))) await recheckDeferredCampaigns(String(org._id));
+  if (changed.some((k) => ['settings.ai.provider', 'settings.ai.replyProvider', 'settings.ai.learnFromChats'].includes(k))) bus.emit('ai.changed', { organizationId: String(org._id) });
   ok(res, org);
 }));
 

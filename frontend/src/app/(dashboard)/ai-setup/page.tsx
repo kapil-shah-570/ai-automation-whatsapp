@@ -42,7 +42,7 @@ export default function AiSetupPage() {
   const connected = (p: string) => integrations.data?.some((i) => i.provider === p && i.status === 'connected');
   const readyDocs = docs.data?.filter((d) => d.status === 'ready').length ?? 0;
   const steps = [
-    { ok: ['openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible'].some((p) => connected(p)), label: 'AI connected (OpenAI, Gemini, Meta AI, Ollama or another)', href: '/integrations' },
+    { ok: ['openai', 'gemini', 'grok', 'meta_ai', 'ollama', 'openai_compatible'].some((p) => connected(p)), label: 'AI connected (OpenAI, Gemini, Grok, Meta AI, Ollama or another)', href: '/integrations' },
     { ok: readyDocs > 0, label: readyDocs ? `AI has learned ${readyDocs} document${readyDocs > 1 ? 's' : ''}` : 'Teach the AI about your business', href: '/knowledge-base' },
     { ok: (trained.data?.meta.total ?? 0) > 0, label: trained.data?.meta.total ? `${trained.data.meta.total} trained question${trained.data.meta.total > 1 ? 's' : ''} and answers` : 'Teach answers to common questions', href: '/trained-answers' },
     { ok: !!connected('whatsapp'), label: 'WhatsApp connected', href: '/integrations' },

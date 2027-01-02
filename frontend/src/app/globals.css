@@ -138,6 +138,13 @@
   .site-reveal { animation: site-rise linear both; animation-timeline: view(); animation-range: entry 5% entry 45%; }
 }
 
+/* Help, FAQ and policy pages: section links glide, and printing gives plain dark-on-white text. */
+@media (prefers-reduced-motion: no-preference) { html:has(.site-doc) { scroll-behavior: smooth; } }
+@media print {
+  .site:has(.site-doc), .dark .site:has(.site-doc) { --bg: #fff; --surface: #fff; --surface-2: #fff; --text: #000; --muted: #333; --border: #ccc; }
+  .site-doc :is(h1, h2, h3) { break-after: avoid; }
+}
+
 /* ---------- Sign-in and sign-up pages (app/(auth)) ---------- */
 @keyframes auth-drift {
   0%, 100% { transform: translate3d(0, 0, 0) scale(1); }

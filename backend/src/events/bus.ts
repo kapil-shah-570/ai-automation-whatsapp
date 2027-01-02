@@ -24,6 +24,8 @@ export interface DomainEvents {
   'approval.decided': { organizationId: string; approvalId: string; status: string; resourceType: string; resourceId: string };
   'job.dead_lettered': { organizationId?: string; queue: string; jobName: string; failedJobId: string; error: string };
   'conversation.escalated': { organizationId: string; conversationId: string; reason: string };
+  /** An AI was connected, or the AI choices changed: it reads everything the business has. */
+  'ai.changed': { organizationId: string };
   /** A person on the team sent a reply to a customer (the AI learns from it shortly after). */
   'message.agent_sent': { organizationId: string; conversationId: string; messageId: string; channel: 'whatsapp' | 'email' };
 }

@@ -1,10 +1,10 @@
 import type { FaqItem } from '@/components/marketing';
 
 /** Short facts under the hero. */
-export const HERO_POINTS = ['Official WhatsApp Business Platform', 'Replies in the customer\'s language', 'Hands over when unsure', 'OpenAI · Gemini · Meta AI'];
+export const HERO_POINTS = ['Official WhatsApp Business Platform', 'Replies in the customer\'s language', 'Hands over when unsure', 'OpenAI · Gemini · Grok · Meta AI'];
 
 /** Services it connects to (names only: no logos, no implied partnership). */
-export const WORKS_WITH = ['WhatsApp Business', 'Gmail', 'SMTP', 'Amazon SES', 'Resend', 'OpenAI', 'Google Gemini', 'Meta AI', 'Facebook', 'Instagram', 'LinkedIn', 'TikTok'];
+export const WORKS_WITH = ['WhatsApp Business', 'Gmail', 'SMTP', 'Amazon SES', 'Resend', 'OpenAI', 'Google Gemini', 'Grok', 'Meta AI', 'Facebook', 'Instagram', 'LinkedIn', 'TikTok'];
 
 export interface Point { title: string; text: string }
 
@@ -85,7 +85,7 @@ export const TRUST_POINTS: Point[] = [
 export const HOME_FAQ: FaqItem[] = [
   { q: 'Do I need the official WhatsApp Business API?', a: 'Yes. AutomateAI connects to the official WhatsApp Business Platform (Cloud API) from Meta, so your number stays safe and messages are delivered reliably. We guide you through connecting it.' },
   { q: 'Will the AI make things up?', a: 'No. It answers only from your trained answers, your documents and your team\'s past replies. When it is not sure, or a topic is sensitive such as a refund, it hands the conversation to your team and can tell the customer someone will follow up.' },
-  { q: 'Which AI does it use?', a: 'Your choice: OpenAI, Google Gemini or Meta AI. You can even use one for customer replies and another for everything else. Trained answers set to "send exactly" work with no AI at all.' },
+  { q: 'Which AI does it use?', a: 'Your choice: OpenAI, Google Gemini, Grok or Meta AI. You can even use one for customer replies and another for everything else. Trained answers set to "send exactly" work with no AI at all.' },
   { q: 'Can it reply in Nepali and other languages?', a: 'Yes. It replies in the language the customer writes in, including romanized Nepali, and understands voice notes too.' },
   { q: 'Can my whole team use it?', a: 'Yes. Invite your team with roles such as admin, marketing manager, support agent or viewer. Everyone works in the same inbox, and admins see who did what.' },
   { q: 'Where do new leads come from?', a: 'Lead Finder searches businesses by keyword and place using free map data or your own Google Places or SerpAPI key, then reads their websites for emails, services and job openings.' },

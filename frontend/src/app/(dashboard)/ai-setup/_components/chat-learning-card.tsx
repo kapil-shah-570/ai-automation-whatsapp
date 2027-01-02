@@ -24,7 +24,7 @@ export function ChatLearningCard({ ai, editable, canTeach, save }: { ai: AiSetti
     <Card>
       <CardHeader title="Learn from all your chats" description="The AI studies the answers sent to customers on WhatsApp and email, and uses them for new questions." />
       <CardBody className="space-y-4">
-        <Switch checked={on} disabled={!editable} onChange={(v) => save({ learnFromChats: v })} label="Learn from past replies" description="It learns a few minutes after your team replies. The AI's own good answers are added after a day, if nobody had to correct them. Names, emails and phone numbers are hidden. Your trained answers and knowledge always come first." />
+        <Switch checked={on} disabled={!editable} onChange={(v) => save({ learnFromChats: v })} label="Learn from past replies" description="When you connect an AI, it first reads all your past chats. After that it learns a few minutes after your team replies. The AI's own good answers are added after a day, if nobody had to correct them. Names, emails and phone numbers are hidden. Your trained answers and knowledge always come first." />
         {d && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <GraduationCap className="h-5 w-5 text-brand-600" />

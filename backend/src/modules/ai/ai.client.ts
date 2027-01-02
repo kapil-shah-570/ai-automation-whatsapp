@@ -5,7 +5,8 @@ import { aiAllowPrivateUrls, env } from '../../config/env';
 import { logger } from '../../common/logger';
 import { getIntegration, logIntegration, markIntegrationError } from '../integrations/integrations.service';
 import { OrganizationModel } from '../organizations/organization.model';
-import { AI_PROVIDERS, AUTO_ORDER, currentGeminiModel, PROMPT_JSON_PROVIDERS, PROVIDER_INFO, SLOW_PROVIDERS, type AiChoice, type AiProvider, type AiPurpose } from './ai-providers';
+import { notify } from '../notifications/notifications.service';
+import { AI_PROVIDERS, AUTO_ORDER, currentGeminiModel, grokLimits, PROMPT_JSON_PROVIDERS, PROVIDER_INFO, SLOW_PROVIDERS, type AiChoice, type AiProvider, type AiPurpose } from './ai-providers';
 
 export type { AiProvider, AiPurpose, AiChoice } from './ai-providers';
 
@@ -21,7 +22,7 @@ export class AiProviderError extends AppError {
 /** The account ran out of credits or quota (OpenAI "insufficient_quota", Gemini "RESOURCE_EXHAUSTED" quota, Llama billing). */
 export const isQuotaError = (status: number, data: unknown, msg: string) => {
   const code = String(((Array.isArray(data) ? data[0] : data) as { error?: { code?: unknown; status?: unknown; type?: unknown } } | undefined)?.error?.code ?? '');
-  return code === 'insufficient_quota' || /no credits|insufficient[_ ]quota|exceeded your current quota|credit balance|billing|out of credits|quota exceeded|exceeded.*quota/i.test(msg) || (status === 402);
+  return code === 'insufficient_quota' || /no credits|any credits|available credits|spending limit|insufficient[_ ]quota|exceeded your current quota|credit balance|billing|out of credits|quota exceeded|exceeded.*quota/i.test(msg) || (status === 402);
 };
 
 /**
@@ -32,8 +33,13 @@ const unusableUntil = new Map<string, number>();
 const SKIP_MS = 30 * 60_000;
 // Keyed by the key's last characters too, so pasting a new key (or a topped-up one under a new key) is tried at once.
 const skipKey = (orgId: string, c: AiConfig) => `${orgId}|${c.provider}|${c.apiKey.slice(-6)}`;
-const markUnusable = (orgId: string, c: AiConfig) => { if (unusableUntil.size > 5000) unusableUntil.clear(); unusableUntil.set(skipKey(orgId, c), Date.now() + SKIP_MS); };
-const isUnusable = (orgId: string, c: AiConfig) => (unusableUntil.get(skipKey(orgId, c)) ?? 0) > Date.now();
+const skip = (key: string) => { if (unusableUntil.size > 5000) unusableUntil.clear(); unusableUntil.set(key, Date.now() + SKIP_MS); };
+const markUnusable = (orgId: string, c: AiConfig) => skip(skipKey(orgId, c));
+/** A model the provider has removed. Only that model is skipped, so choosing another one works at once. */
+const modelKey = (orgId: string, c: AiConfig) => `${skipKey(orgId, c)}|${c.baseUrl}|${c.chatModel}`;
+const skipped = (key: string) => (unusableUntil.get(key) ?? 0) > Date.now();
+const isUnusable = (orgId: string, c: AiConfig, purpose: AiPurpose) => skipped(skipKey(orgId, c)) || (usesChatModel(purpose) && skipped(modelKey(orgId, c)));
+const usesChatModel = (purpose: AiPurpose) => purpose !== 'embed' && purpose !== 'transcribe';
 /** Forget skipped providers (after a key is changed, and in tests). */
 export const resetUnusableAi = (orgId?: string) => { if (!orgId) unusableUntil.clear(); else for (const k of [...unusableUntil.keys()]) if (k.startsWith(`${orgId}|`)) unusableUntil.delete(k); };
 
@@ -84,7 +90,8 @@ const candidatesFor = async (orgId: string, purpose: AiPurpose) => {
   const pref = await preferenceFor(orgId, purpose);
   const candidates: AiConfig[] = [];
   const add = (c: AiConfig | null) => { if (c && !candidates.some((x) => x.provider === c.provider)) candidates.push(c); };
-  if (pref !== 'auto' && able.includes(pref)) add((await fromIntegration(orgId, pref)) ?? fromPlatform(pref));
+  // Grok's speech to text does not list Nepali: voice notes go to OpenAI or Gemini first when one is connected.
+  if (pref !== 'auto' && able.includes(pref) && !(purpose === 'transcribe' && pref === 'grok')) add((await fromIntegration(orgId, pref)) ?? fromPlatform(pref));
   for (const p of able) add(await fromIntegration(orgId, p));
   for (const p of able) add(fromPlatform(p));
   return { candidates, able };
@@ -93,9 +100,9 @@ const candidatesFor = async (orgId: string, purpose: AiPurpose) => {
 export const resolveAiConfig = async (orgId: string, purpose: AiPurpose = 'chat'): Promise<AiConfig> => {
   const { candidates, able } = await candidatesFor(orgId, purpose);
   // A provider that just ran out of credits (or had its key rejected) is used only if nothing else is connected.
-  const usable = candidates.find((c) => !isUnusable(orgId, c)) ?? candidates[0];
+  const usable = candidates.find((c) => !isUnusable(orgId, c, purpose)) ?? candidates[0];
   if (usable) return usable;
-  const needs = purpose === 'embed' ? 'OpenAI, Gemini or Ollama (for knowledge search)' : purpose === 'transcribe' ? 'OpenAI or Gemini (for voice messages)' : 'An AI (OpenAI, Gemini, Meta AI, Ollama or another OpenAI-compatible AI)';
+  const needs = purpose === 'embed' ? 'OpenAI, Gemini or Ollama (for knowledge search)' : purpose === 'transcribe' ? 'OpenAI, Gemini or Grok (for voice messages)' : 'An AI (OpenAI, Gemini, Grok, Meta AI, Ollama or another OpenAI-compatible AI)';
   throw IntegrationNotConfigured(needs, { providers: able });
 };
 
@@ -112,8 +119,11 @@ const errorText = (data: unknown, status: number) => {
 
 const fail = async (orgId: string, cfg: AiConfig, path: string, status: number, data: unknown): Promise<never> => {
   const msg = errorText(data, status);
-  const auth = status === 401 || status === 403;
-  const quota = !auth && isQuotaError(status, data, msg);
+  // Grok reports a wrong key as 400 and an account without credit as 403.
+  const grok = cfg.provider === 'grok';
+  const denied = status === 401 || status === 403 || (grok && status === 400 && /incorrect api key/i.test(msg));
+  const quota = (!denied || grok) && isQuotaError(status, data, msg);
+  const auth = denied && !quota;
   if (auth && cfg.source === 'integration') await markIntegrationError(orgId, cfg.provider, msg);
   if (auth || quota) markUnusable(orgId, cfg);
   await logIntegration(orgId, cfg.provider, path, false, msg);
@@ -148,28 +158,48 @@ const isThinkingGemini = (model: string) => /gemini-(2\.5|[3-9])/.test(model);
 
 const JSON_ONLY = '\n\nRespond with one valid JSON object only: no markdown, no text before or after it.';
 
+/** No further AI is tried after this long, so a job ends before its queue's time limit. */
+const FALLBACK_BUDGET_MS = 90_000;
+
+/** Tells the team once a day that the chosen model was removed by its provider: replies keep working on another AI meanwhile. */
+const reportGoneModel = async (orgId: string, c: AiConfig) => {
+  skip(modelKey(orgId, c));
+  if (c.source !== 'integration') return;
+  await notify({
+    organizationId: orgId, category: 'integrations', severity: 'warning', permission: 'integrations:manage',
+    title: `${label(c)}: the AI model "${c.chatModel}" no longer exists`, body: 'Choose another model for this AI on the Connections page, or choose another AI in AI setup. Until then another connected AI is used when there is one.',
+    link: '/integrations', dedupeKey: `ai-model-gone-${c.provider}-${c.chatModel}-${new Date().toISOString().slice(0, 10)}`,
+  });
+};
+
 /**
- * Runs a job on one AI; if that AI has no credits or its key is rejected, runs it once more on the next connected AI.
- * With switchOnOutage, a temporary failure (provider down, timeout, rate limit, broken JSON) or a retired model also moves to the next
- * connected AI at once, so a customer is not left waiting for a retry. Not for embeddings: vectors from another
- * model cannot be compared with the stored ones.
+ * Runs a job on one AI; if that AI has no credits or its key is rejected, runs it on the other connected AIs, one after
+ * another, until one works. With switchOnOutage, a temporary failure (provider down, timeout, rate limit, broken JSON) or
+ * a retired model also moves on at once, so a customer is not left waiting for a retry. Not for embeddings: vectors from
+ * another model cannot be compared with the stored ones.
  */
 const withFallback = async <T>(orgId: string, purpose: AiPurpose, first: AiConfig, run: (c: AiConfig) => Promise<T>, switchOnOutage = false): Promise<T> => {
-  try {
-    return await run(first);
-  } catch (err) {
-    if (!(err instanceof AiProviderError)) throw err;
-    if (err.quota || err.authError) {
-      const next = await tryResolveAiConfig(orgId, purpose).catch(() => null);
-      if (!next || next.provider === first.provider) throw err;
-      return run(next);
+  const started = Date.now();
+  const tried = new Set<AiProvider>();
+  let cfg = first;
+  /** An AI that is only down for now: when nothing else works, the queue should try again later. */
+  let temporary: AiProviderError | undefined;
+  for (;;) {
+    try {
+      return await run(cfg);
+    } catch (err) {
+      if (!(err instanceof AiProviderError)) throw err;
+      tried.add(cfg.provider);
+      if (err.retryable) temporary ??= err;
+      if (err.modelGone && usesChatModel(purpose)) await reportGoneModel(orgId, cfg);
+      const moveOn = err.quota || err.authError || (switchOnOutage && purpose !== 'embed' && (err.retryable || err.modelGone));
+      if (!moveOn || Date.now() - started > FALLBACK_BUDGET_MS) throw temporary ?? err;
+      const { candidates } = await candidatesFor(orgId, purpose).catch(() => ({ candidates: [] as AiConfig[] }));
+      const next = candidates.find((c) => !tried.has(c.provider) && !isUnusable(orgId, c, purpose));
+      if (!next) throw temporary ?? err;
+      logger.warn({ orgId, purpose, from: cfg.provider, to: next.provider, err: err.message }, 'AI provider failed; trying the next connected AI');
+      cfg = next;
     }
-    if (!switchOnOutage || !(err.retryable || err.modelGone) || purpose === 'embed') throw err;
-    const { candidates } = await candidatesFor(orgId, purpose).catch(() => ({ candidates: [] as AiConfig[] }));
-    const next = candidates.find((c) => c.provider !== first.provider && !isUnusable(orgId, c));
-    if (!next) throw err;
-    logger.warn({ orgId, purpose, from: first.provider, to: next.provider, err: err.message }, 'AI provider failed; trying the next connected AI');
-    return run(next);
   }
 };
 
@@ -190,6 +220,7 @@ const chatWith = async (orgId: string, messages: ChatInput[], opts: ChatOpts, cf
     } else body.response_format = { type: 'json_object' };
   }
   if (cfg.provider === 'gemini' && isThinkingGemini(cfg.chatModel)) { body.reasoning_effort = 'low'; body.max_tokens = maxTokens + 1500; }
+  if (cfg.provider === 'grok') { delete body.max_tokens; Object.assign(body, grokLimits(cfg.chatModel, maxTokens)); }
   const data = await call<{ model?: string; choices?: { message?: { content?: string | null } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } }>(orgId, cfg, '/chat/completions', body, SLOW_PROVIDERS.includes(cfg.provider) ? 180_000 : 60_000);
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new AiProviderError(`${label(cfg)} returned an empty response`, true);
@@ -240,6 +271,13 @@ export const transcribe = async (orgId: string, audio: Buffer, filename: string,
   const c = cfg ?? (await resolveAiConfig(orgId, 'transcribe'));
   if (c.provider === 'gemini') return { text: await transcribeGemini(orgId, c, audio, mimeType), model: c.transcriptionModel };
   const form = new FormData();
+  if (c.provider === 'grok') {
+    // xAI wants the file as the last field; the language is detected.
+    form.append('model', c.transcriptionModel);
+    form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType || 'audio/ogg' }), filename);
+    const data = await call<{ text?: string }>(orgId, c, '/stt', form, 120_000);
+    return { text: String(data.text ?? '').trim(), model: c.transcriptionModel };
+  }
   form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType || 'audio/ogg' }), filename);
   form.append('model', c.transcriptionModel);
   form.append('response_format', 'json');

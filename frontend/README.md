@@ -83,6 +83,7 @@ More rules:
 - **The contact form** posts to `POST /api/v1/website/contact` (no login; 5 messages per 10 minutes per visitor; a hidden field stops simple bots). Messages appear in the admin console under **Website messages** (super admin only).
 - **Look and feel.** The site has its own warm paper-and-ink palette, scoped to `.site` in `app/globals.css`. It reuses the app's colour variables, so `bg-app`, `text-default` and the rest follow it automatically. Headlines use Instrument Serif and text uses Geist, with Geist Mono for small labels (`app/(marketing)/fonts.ts`). Light, dark and system themes share the app's saved setting; the switch is in the header, the footer and the mobile menu.
 - **Pictures are built in HTML.** The product illustrations are real markup (`_components/mocks/`), so they stay sharp, follow the theme and are hidden from screen readers. Their sample data is clearly illustrative.
+- **Policies, Help Center and FAQ.** The text lives in each page's `_lib/*-content.ts`; `components/marketing/docs/` draws it. Footer, related links and `sitemap.xml` come from `config/policies.ts`: change `POLICIES_UPDATED` there when a policy changes. The policies describe what the code does, so update them when cookies, providers or retention periods change.
 - **No made-up proof.** The pages contain no testimonials, customer logos or statistics. Add real ones only when you have permission to use them.
 
 ## Commands

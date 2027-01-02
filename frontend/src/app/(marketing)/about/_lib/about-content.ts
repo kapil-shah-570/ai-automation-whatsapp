@@ -37,3 +37,28 @@ export const FACTS = [
   { value: '6', label: 'Team roles', note: 'From admin to viewer' },
   { value: '1 click', label: 'Leads to contacts', note: 'From search to CRM' },
 ];
+
+export interface Capability { title: string; problem: string; text: string; href: string }
+
+export const CAPABILITIES: Capability[] = [
+  { title: 'WhatsApp automation', problem: 'messages are spread over phones, and some are missed.', text: 'one shared inbox on the official API, with templates and campaigns.', href: '/services#whatsapp' },
+  { title: 'Email automation', problem: 'campaigns land in spam or reach people who never asked.', text: 'consent, sending limits and domain checks before every send.', href: '/services#email' },
+  { title: 'AI customer support', problem: 'your team types the same answers all day.', text: 'replies from your own answers and documents, and a person when it is unsure.', href: '/services#auto-reply' },
+  { title: 'Lead generation', problem: 'finding suitable businesses by hand takes hours.', text: 'search by place and category, with public contact details and filters.', href: '/services#leads' },
+  { title: 'Contacts and CRM', problem: 'customer details live in several spreadsheets.', text: 'one record for each customer, with history, notes, tasks and consent.', href: '/services#crm' },
+  { title: 'Business workflows', problem: 'follow-ups are forgotten on busy days.', text: 'reminders, follow-ups and approvals that run by themselves.', href: '/services#workflows' },
+];
+
+export const WHY = [
+  'Official APIs only, so you do not depend on tools that WhatsApp forbids',
+  'You choose your AI provider and your email service',
+  'Consent and opt-outs are checked every time before marketing is sent',
+  'People can read, correct and take over any conversation',
+  'Roles and an audit log for teams',
+];
+
+export const TECHNOLOGY = [
+  'AutomateAI is a web app, so there is nothing to install. Messages are processed in queues, so a large campaign does not hold up replies to customers.',
+  'The AI searches your own answers and documents before it writes, and you can change the AI provider without teaching it again.',
+  'Access keys are encrypted, each organization’s data is kept separate, and incoming events are checked for a valid signature.',
+];

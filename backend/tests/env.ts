@@ -15,6 +15,7 @@ process.env.ENCRYPTION_KEY = '0123456789abcdef'.repeat(4);
 process.env.OPENAI_API_KEY = '';
 process.env.GEMINI_API_KEY = '';
 process.env.META_AI_API_KEY = '';
+process.env.XAI_API_KEY = '';
 // Tests never send real email through the developer's mail server.
 process.env.SMTP_HOST = '';
 process.env.GOOGLE_CLIENT_ID = '';

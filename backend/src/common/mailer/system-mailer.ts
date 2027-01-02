@@ -6,6 +6,12 @@ let transporter: Transporter | null = null;
 export const systemMailConfigured = () => Boolean(env.SMTP_HOST);
 
 /**
+ * Marks our own alerts as automatic (RFC 3834). Without it, an alert that lands in a mailbox connected as Support inbox
+ * is read as a customer's message: the AI cannot answer it, sends another alert, and so on.
+ */
+export const SYSTEM_HEADERS = { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'All' };
+
+/**
  * Platform-level transactional email (password reset, invites, notifications).
  * Organization marketing email uses the email module providers instead.
  */
@@ -20,7 +26,7 @@ export const sendSystemEmail = async (to: string, subject: string, html: string,
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
   try {
-    const info = await transporter.sendMail({ from: env.SYSTEM_EMAIL_FROM, to, subject, html, text });
+    const info = await transporter.sendMail({ from: env.SYSTEM_EMAIL_FROM, to, subject, html, text, headers: SYSTEM_HEADERS });
     return { delivered: true, messageId: info.messageId };
   } catch (err) {
     // A wrong SMTP password or a mail server outage must not crash signup, password reset or invitations.

@@ -118,7 +118,7 @@ export interface KnowledgeDocument { _id: string; title: string; sourceType: 'fi
 export interface AiSource { documentId: string; title: string; score: number; type?: 'knowledge' | 'trained' | 'memory' }
 /** What the AI understood from the customer's message before answering. */
 export interface MessageAnalysis { language?: string; intent?: string; summary?: string; questions: string[]; search: string[]; sentiment?: 'positive' | 'neutral' | 'negative'; urgency?: 'low' | 'normal' | 'high'; needsHuman?: boolean; reason?: string }
-export type AiProviderId = 'openai' | 'gemini' | 'meta_ai' | 'ollama' | 'openai_compatible';
+export type AiProviderId = 'openai' | 'gemini' | 'grok' | 'meta_ai' | 'ollama' | 'openai_compatible';
 export type AiChoice = 'auto' | AiProviderId;
 export type AiJob = 'reply' | 'chat' | 'vision' | 'embed' | 'transcribe';
 export interface AiProviders {

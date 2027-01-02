@@ -28,7 +28,7 @@ export const setupStatus = async (orgId: string) => {
   const steps: SetupStep[] = [
     { key: 'whatsapp', title: 'Connect WhatsApp Business', hint: 'Paste 4 details from Meta: phone number ID, business account ID, a permanent token and the app secret.', href: '/integrations', done: ok(['whatsapp']) },
     { key: 'email', title: 'Connect an email sender', hint: 'Gmail, cPanel or any other mailbox for a few hundred a day, or Resend / Amazon SES with your own domain for thousands.', href: '/integrations', done: ok(EMAIL_PROVIDERS) },
-    { key: 'ai', title: 'Connect an AI (OpenAI, Gemini, Meta AI or Ollama)', hint: 'Only an API key is needed. It writes replies and drafts messages.', href: '/integrations', done: ok(['openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible']) },
+    { key: 'ai', title: 'Connect an AI (OpenAI, Gemini, Grok, Meta AI or Ollama)', hint: 'Only an API key is needed. It writes replies and drafts messages.', href: '/integrations', done: ok(['openai', 'gemini', 'grok', 'meta_ai', 'ollama', 'openai_compatible']) },
     { key: 'contacts', title: 'Add your contacts', hint: 'Upload an Excel or CSV file with names and phone numbers or emails.', href: '/imports', done: contacts > 0 },
     { key: 'templates', title: 'Get a WhatsApp template approved', hint: 'Meta must approve a message before you can send it to many people. Create one and press Sync.', href: '/whatsapp', done: templates > 0 },
     { key: 'knowledge', title: 'Teach the AI about your business', hint: 'Add prices, timings, FAQs and policies so the AI answers like your staff.', href: '/knowledge-base', done: knowledge > 0 },

@@ -159,6 +159,24 @@ export const searchKnowledge = async (orgId: string, query: string, k = 5, minSc
   return { results: filtered.map((s) => ({ chunkId: String(s._id), documentId: String(s.documentId), title: titles.get(String(s.documentId)) ?? 'Document', text: s.text, score: Math.round(s.score * 1000) / 1000 })), tokens };
 };
 
+/** About 10,000 tokens: a normal business's price list, FAQ and policies, without making each reply expensive. */
+const WHOLE_MAX_CHARS = 30_000;
+
+/**
+ * Every enabled chunk, for an AI that can read it all at once. Null when search by meaning is available (it finds the
+ * right parts by itself) or when there is too much to read for each reply. Score 0: not matched by the search.
+ */
+export const readWholeKnowledge = async (orgId: string, maxChars = WHOLE_MAX_CHARS): Promise<RetrievedChunk[] | null> => {
+  if (await tryResolveAiConfig(orgId, 'embed')) return null;
+  const [size] = await KnowledgeChunkModel.aggregate<{ chars: number }>([
+    { $match: { organizationId: new Types.ObjectId(orgId), enabled: true } }, { $group: { _id: null, chars: { $sum: { $strLenCP: '$text' } } } },
+  ]);
+  if (!size || size.chars > maxChars) return null;
+  const chunks = await KnowledgeChunkModel.find({ organizationId: orgId, enabled: true }).sort({ documentId: 1, index: 1 }).select('documentId text').lean();
+  const titles = new Map((await KnowledgeDocumentModel.find({ _id: { $in: chunks.map((c) => c.documentId) } }).select('title').lean()).map((d) => [String(d._id), d.title]));
+  return chunks.map((c) => ({ chunkId: String(c._id), documentId: String(c.documentId), title: titles.get(String(c.documentId)) ?? 'Document', text: c.text, score: 0 }));
+};
+
 /** Ready sources learned with a different "meaning" model than the one in use now (e.g. after switching OpenAI → Gemini). */
 export const staleKnowledge = async (orgId: string) => {
   const ecfg = await tryResolveAiConfig(orgId, 'embed');

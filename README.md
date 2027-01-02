@@ -183,12 +183,13 @@ API: `/api/v1/trained-answers` (see the API catalog). Data: `trainedanswers`, `a
 
 **Choose your AI.** Connect one or more on **Connections**:
 - **OpenAI** and **Google Gemini** can do every AI job: replies, photos, voice notes and knowledge search.
+- **Grok** (xAI, `console.x.ai`, paid by use) writes replies, reads photos and voice notes. xAI offers no knowledge-search model. Without another search AI, Grok reads the whole knowledge base for each reply when it is up to 30,000 characters, and matches by words above that. Voice notes go to OpenAI or Gemini first when connected (xAI does not list Nepali).
 - **Meta AI** (Meta's Llama API, OpenAI-compatible) writes replies and reads photos. It has no knowledge-search or voice model. With Meta AI alone, knowledge is matched by words. Add OpenAI or Gemini for search by meaning and for voice notes.
 
 On **AI Auto-Reply → AI brain**, pick the AI for **customer replies** and the AI for **everything else**:
-- "Automatic" uses the business's own keys first (OpenAI, then Gemini, then Meta AI), then the platform keys.
-- Platform keys go in `backend/.env`: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `META_AI_API_KEY`. `AI_PROVIDER` sets the platform default (`auto`, `openai`, `gemini` or `meta_ai`).
-- **After switching AI:** if the knowledge-search model changes, press **Re-learn now**. Knowledge, trained answers and learned chats are then re-indexed for the new model.
+- "Automatic" uses the business's own keys first (OpenAI, Gemini, Grok, Meta AI, other, Ollama, in that order), then the platform keys.
+- Platform keys go in `backend/.env`: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `META_AI_API_KEY`. `AI_PROVIDER` sets the platform default (`auto`, `openai`, `gemini`, `grok`, `meta_ai`…).
+- **Learning starts by itself** when an AI is connected or chosen: it reads all past chats, and re-indexes knowledge, trained answers and learned chats if the knowledge-search model changed. **Re-learn now** does the same by hand if something was missed.
 
 **How a reply is made**, for each WhatsApp or email message:
 1. **Exact trained answer.** If a trained answer set to "send exactly" fits, it is sent as written. No AI is needed.

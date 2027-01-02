@@ -47,6 +47,9 @@ const schema = z.object({
   GEMINI_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   GEMINI_TRANSCRIPTION_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  /** Grok from xAI (optional). Writes replies, reads photos and voice notes; it has no knowledge-search model. */
+  XAI_API_KEY: z.string().optional().default(''),
+  XAI_CHAT_MODEL: z.string().default('grok-4.7'),
   /** Meta AI: Meta's Llama API (optional, OpenAI-compatible). Writes replies; it has no knowledge-search or voice model. */
   META_AI_API_KEY: z.string().optional().default(''),
   META_AI_CHAT_MODEL: z.string().default('Llama-4-Maverick-17B-128E-Instruct-FP8'),
@@ -56,7 +59,7 @@ const schema = z.object({
   OLLAMA_BASE_URL: z.string().url().optional().or(z.literal('')).default(''),
   OLLAMA_CHAT_MODEL: z.string().default('llama3.1:8b'),
   OLLAMA_EMBEDDING_MODEL: z.string().default('nomic-embed-text'),
-  AI_PROVIDER: z.enum(['auto', 'openai', 'gemini', 'meta_ai', 'ollama', 'openai_compatible']).default('auto'),
+  AI_PROVIDER: z.enum(['auto', 'openai', 'gemini', 'grok', 'meta_ai', 'ollama', 'openai_compatible']).default('auto'),
   /** LinkedIn REST API version (YYYYMM). LinkedIn retires each version about a year after release: bump yearly. */
   LINKEDIN_API_VERSION: z.string().regex(/^\d{6}$/).default('202610'),
   /** Optional MongoDB Atlas Vector Search index name on knowledgechunks.embedding; in-app cosine search otherwise. */

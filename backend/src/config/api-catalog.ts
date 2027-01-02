@@ -181,7 +181,7 @@ export const apiCatalog: [string, string, string, string, boolean][] = [
   ['get', '/campaigns/:id/stats', 'Campaigns', 'Live stats from message records', true],
   ['get', '/campaigns/:id/recipients', 'Campaigns', 'Per-recipient delivery status', true],
   ['get', '/ai/status', 'AI', 'AI configuration status (no secrets)', true],
-  ['get', '/ai/providers', 'AI', 'Which AI (OpenAI, Gemini, Meta AI) does each job, and what needs re-learning', true],
+  ['get', '/ai/providers', 'AI', 'Which AI (OpenAI, Gemini, Grok, Meta AI…) does each job, and what needs re-learning', true],
   ['post', '/ai/relearn', 'AI', 'Re-learn knowledge, trained answers and past chats after switching AI', true],
   ['post', '/ai/support/conversations/:id/draft', 'AI', 'Grounded reply draft for an agent', true],
   ['post', '/ai/support/conversations/:id/summarize', 'AI', 'Summarize conversation + intent', true],

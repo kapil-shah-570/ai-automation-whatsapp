@@ -146,8 +146,8 @@ export function Thread({ id, onBack }: { id: string; onBack: () => void }) {
             <option value="">Unassigned</option>{users.data?.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
           </Select>
           {can('ai:use') && <Button size="sm" variant="ghost" onClick={() => summarize.mutate(undefined)} loading={summarize.isPending} title="AI summary of this conversation">Summarize</Button>}
-          {c.status !== 'closed' && <Button size="sm" variant="outline" onClick={() => resolve.mutate(false)} loading={resolve.isPending && resolve.variables === false} title="Close the conversation; it reopens when the customer writes again"><CheckCircle2 className="h-4 w-4 text-green-600" /> Resolve</Button>}
-          <Select aria-label="Status" className="h-8 w-28 text-xs" value={c.status} onChange={(e) => patch.mutate({ status: e.target.value })}><option value="open">Open</option><option value="pending">Pending</option><option value="closed">Closed</option></Select>
+          {c.status !== 'closed' && <Button size="sm" variant="outline" onClick={() => resolve.mutate(true)} loading={resolve.isPending} title="Close the conversation. It reopens when the customer writes again, and the AI may answer"><CheckCircle2 className="h-4 w-4 text-green-600" /> Resolve</Button>}
+          <Select aria-label="Status" className="h-8 w-28 text-xs" value={c.status} onChange={(e) => patch.mutate({ status: e.target.value, ...(e.target.value === 'closed' ? { mode: 'ai' } : {}) })}><option value="open">Open</option><option value="pending">Pending</option><option value="closed">Closed</option></Select>
         </>}
       </header>
       {esc && (

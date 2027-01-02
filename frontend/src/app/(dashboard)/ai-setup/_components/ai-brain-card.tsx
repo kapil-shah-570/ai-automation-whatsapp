@@ -9,10 +9,11 @@ import type { AiJob, AiProviders } from '@/types/api';
 import { JOB_LABEL } from '../_lib/ai-providers';
 import type { AiSettings, SaveAi } from '../_lib/types';
 import { AiChoiceSelect } from './ai-choice-select';
+import { UseGrokCard } from './use-grok-card';
 
 const JOBS: AiJob[] = ['reply', 'chat', 'vision', 'embed', 'transcribe'];
 
-/** Which AI writes replies (OpenAI, Gemini or Meta AI), what each job uses right now, and re-learning after a switch. */
+/** Which AI writes replies (OpenAI, Gemini, Grok…), what each job uses right now, and re-learning after a switch. */
 export function AiBrainCard({ ai, editable, canTeach, save }: { ai: AiSettings; editable: boolean; canTeach: boolean; save: SaveAi }) {
   const q = useQuery({ queryKey: ['ai-providers'], queryFn: () => api.get<AiProviders>('/ai/providers') });
   const relearn = useMutationToast(() => api.post<{ knowledge: number; trained: number; memory: number }>('/ai/relearn'), {
@@ -24,8 +25,9 @@ export function AiBrainCard({ ai, editable, canTeach, save }: { ai: AiSettings; 
 
   return (
     <Card>
-      <CardHeader title="AI brain" description="Connect OpenAI, Google Gemini or Meta AI, then choose which one does what." actions={<Link href="/integrations"><Button size="sm" variant="outline">Connect an AI</Button></Link>} />
+      <CardHeader title="AI brain" description="Connect OpenAI, Google Gemini, Grok or another AI, then choose which one does what." actions={<Link href="/integrations"><Button size="sm" variant="outline">Connect an AI</Button></Link>} />
       <CardBody className="space-y-4">
+        {q.data && editable && <UseGrokCard connected={connected.has('grok')} replies={q.data.jobs.reply?.provider} onUse={() => change({ replyProvider: 'grok' })} />}
         <div className="grid gap-4 sm:grid-cols-2">
           <AiChoiceSelect label="Replies to customers" hint="WhatsApp and email auto-replies." value={ai.replyProvider ?? 'auto'} autoLabel="Same as below" connected={connected} disabled={!editable}
             onChange={(replyProvider) => change({ replyProvider })} />
@@ -47,7 +49,7 @@ export function AiBrainCard({ ai, editable, canTeach, save }: { ai: AiSettings; 
             })}
           </ul>
         )}
-        {q.data && !q.data.jobs.embed && q.data.jobs.reply && <p className="text-xs text-muted">Knowledge is matched by words. Connect OpenAI or Gemini too, so the AI also finds answers asked with different words.</p>}
+        {q.data && !q.data.jobs.embed && q.data.jobs.reply && <p className="text-xs text-muted">{q.data.jobs.reply.provider === 'grok' ? 'Grok reads your whole knowledge for each reply. If it gets long (over about 10 pages), only the parts with matching words are used: connect Gemini or OpenAI too for a big knowledge base.' : 'Knowledge is matched by words. Connect OpenAI or Gemini too, so the AI also finds answers asked with different words.'}</p>}
 
         {stale > 0 && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-900/20">

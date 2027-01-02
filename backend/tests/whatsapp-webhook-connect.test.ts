@@ -10,6 +10,8 @@ const CALLBACK = 'https://api.example.com/api/webhooks/whatsapp';
 const TOKEN = 'EAAG-test-token-abcdefghijk';
 let calls: { method: string; path: string; bearer: string; body?: Record<string, string> }[] = [];
 let current: unknown[] = [];
+/** A field Meta no longer lets this app subscribe to. */
+let refused = '';
 let spy: ReturnType<typeof vi.spyOn>;
 
 beforeAll(async () => {
@@ -19,6 +21,7 @@ beforeAll(async () => {
     const path = url.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+/, '');
     const method = init?.method ?? 'GET';
     calls.push({ method, path, bearer: (init?.headers as Record<string, string>).Authorization!, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (refused && method === 'POST' && path === '/777/subscriptions' && calls.at(-1)!.body!.fields!.split(',').includes(refused)) return new Response(JSON.stringify({ error: { message: 'Invalid parameter', code: 100 } }), { status: 400, headers: { 'content-type': 'application/json' } });
     const data = path.includes('fields=display_phone_number') ? { id: '1', display_phone_number: '+1 555', verified_name: 'Test Number' }
       : path.startsWith('/debug_token') ? { data: { app_id: '777' } }
       : path === '/777/subscriptions' && method === 'GET' ? { data: current } : { success: true };
@@ -27,7 +30,7 @@ beforeAll(async () => {
   await registerAllJobs();
 });
 afterAll(() => { spy.mockRestore(); env.API_PUBLIC_URL = realUrl; });
-beforeEach(() => { calls = []; current = []; env.API_PUBLIC_URL = 'https://api.example.com'; });
+beforeEach(() => { calls = []; current = []; refused = ''; env.API_PUBLIC_URL = 'https://api.example.com'; });
 
 const connect = async () => {
   const org = await registerOrg();
@@ -54,6 +57,14 @@ describe('automatic WhatsApp webhook setup', () => {
     expect((await press(o.token)).body.data).toMatchObject({ connected: false, otherUrl: 'https://other.example.com/hook' });
     expect((await press(o.token, { replace: true })).body.data).toMatchObject({ connected: true, callbackUrl: CALLBACK });
     expect(posts().at(-1)!.body!.fields).toBe('messages,account_update,message_template_status_update');
+  });
+
+  it('still connects when Meta refuses one of the fields the app had before', async () => {
+    current = [{ object: 'whatsapp_business_account', callback_url: CALLBACK, fields: [{ name: 'messages' }, { name: 'old_field' }] }];
+    const o = await connect();
+    refused = 'old_field';
+    expect((await press(o.token)).body.data).toMatchObject({ connected: true });
+    expect(posts().at(-1)!.body!.fields).toBe('messages,message_template_status_update');
   });
 
   it('on localhost the connection still saves, and the button says what is missing', async () => {

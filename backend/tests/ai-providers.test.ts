@@ -4,7 +4,7 @@ import request from 'supertest';
 import { app, registerOrg, auth } from './helpers';
 import { registerAllJobs } from '../src/jobs';
 import { startWorkers, stopWorkers } from '../src/queue/workers';
-import { chat, parseJson } from '../src/modules/ai/ai.client';
+import { chat, parseJson, transcribe } from '../src/modules/ai/ai.client';
 import { currentGeminiModel } from '../src/modules/ai/ai-providers';
 import { IntegrationModel } from '../src/modules/integrations/integration.model';
 import { ConversationModel } from '../src/modules/conversations/conversation.model';
@@ -33,6 +33,7 @@ const answerFor = (system: string, user: string) => {
       ? { language: 'Nepali (romanized)', intent: 'pricing', summary: 'Wants the room price per night', questions: ['What is the price of a room per night?'], search: ['room price per night'], sentiment: 'neutral', urgency: 'normal', needs_human: false, reason: null }
       : { language: 'English', intent: 'question', summary: user.slice(-80), questions: [user.split('\n').at(-1)], search: [user.split('\n').at(-1)], sentiment: 'neutral', urgency: 'normal', needs_human: false, reason: null };
   }
+  if (system.includes('Vehicles stay in the yard') && /parking/i.test(user)) return { reply: 'Yes, guests can park free of charge.', intent: 'parking', confidence: 0.9, escalate: false, escalation_reason: null, used_sources: [1] };
   if (system.includes('Rs 3500')) return { reply: 'A deluxe room is Rs 3500 per night, breakfast included.', intent: 'pricing', confidence: 0.9, escalate: false, escalation_reason: null, used_sources: [1] };
   if (system.includes('PAST TEAM REPLIES')) return { reply: 'Yes, we deliver to Pokhara in 2 days.', intent: 'delivery', confidence: 0.85, escalate: false, escalation_reason: null, used_sources: [] };
   return { reply: 'A colleague will follow up.', intent: 'unknown', confidence: 0.2, escalate: true, escalation_reason: 'Not covered', used_sources: [] };
@@ -51,14 +52,21 @@ let spy: ReturnType<typeof vi.spyOn>;
 beforeAll(async () => {
   spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    const ai = ['https://api.openai.com/v1', 'https://generativelanguage.googleapis.com/v1beta/openai', 'https://api.llama.com/compat/v1', 'https://api.groq.com/openai/v1', 'http://ollama.test:11434/v1'].find((b) => url.startsWith(b));
+    const ai = ['https://api.openai.com/v1', 'https://generativelanguage.googleapis.com/v1beta/openai', 'https://api.grok.com/v1', 'https://api.llama.com/compat/v1', 'https://api.groq.com/openai/v1', 'http://ollama.test:11434/v1'].find((b) => url.startsWith(b));
     if (!ai) return realFetch(input, init);
+    if (url === 'https://api.grok.com/v1/stt') {
+      calls.push({ url, body: [...(init!.body as FormData).keys()] });
+      return json(200, { text: 'Do you have a room today?', duration: 2 });
+    }
     const body = init?.body && typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ url, body });
     // An OpenAI account with no credits left (what OpenAI really answers).
     if (String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '').includes('nocredit')) {
       return json(429, { error: { message: 'You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.', type: 'insufficient_quota', code: 'insufficient_quota' } });
     }
+    // How xAI answers a wrong key (400, not 401) and an account without credit (403).
+    if (url.startsWith('https://api.grok.com') && String((init?.headers as Record<string, string>).Authorization).includes('wrong')) return json(400, { code: 'invalid-argument', error: 'Incorrect API key provided. You can obtain an API key from https://console.x.ai.' });
+    if (url.startsWith('https://api.grok.com') && String((init?.headers as Record<string, string>).Authorization).includes('nomoney')) return json(403, { code: 'forbidden', error: "Your newly created team doesn't have any credits or licenses yet." });
     // A provider that is down right now (temporary outage).
     if (String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '').includes('outage')) return json(503, { error: { message: 'The server is overloaded. Please try again later.' } });
     if (url.endsWith('/models')) return json(200, { data: [{ id: 'm1' }] });
@@ -310,5 +318,90 @@ describe('learning from chats', () => {
     await setAi(token, { learnFromChats: false });
     expect(await learnFromChats(orgId)).toMatchObject({ skipped: 'disabled' });
     expect((await request(app).delete('/api/v1/chat-memory').set(auth(token)).expect(200)).body.data.deleted).toBe(1);
+  });
+});
+
+describe('Grok', () => {
+  const put = (token: string, apiKey: string) => request(app).put('/api/v1/integrations/grok').set(auth(token)).send({ credentials: { apiKey }, config: {} });
+
+  it('explains a wrong key, an account without credit, and a key of another company', async () => {
+    const { token } = await registerOrg();
+    expect((await put(token, 'xai-wrong-abcdefghijk')).body.data.test).toMatchObject({ ok: false, message: expect.stringContaining('Incorrect API key') });
+    expect((await put(token, 'xai-nomoney-abcdefghijk')).body.data.test).toMatchObject({ ok: false, message: expect.stringContaining('no credit') });
+    const groq = await put(token, 'gsk_abcdefghijklmnop');
+    expect(groq.status).toBe(400);
+    expect(JSON.stringify(groq.body)).toContain('Groq');
+  });
+
+  it('answers customers with quick thinking, and reads the whole knowledge base without a search AI', async () => {
+    const { token } = await registerOrg();
+    expect((await put(token, 'xai-test-key-abcdefghijk')).body.data.test).toMatchObject({ ok: true });
+    const p = (await request(app).get('/api/v1/ai/providers').set(auth(token))).body.data;
+    expect(p.jobs).toMatchObject({ reply: { provider: 'grok', model: 'grok-4.7' }, vision: { provider: 'grok' }, transcribe: { provider: 'grok' }, embed: null });
+
+    await request(app).post('/api/v1/knowledge-base/text').set(auth(token)).send({ title: 'House rules', text: 'Vehicles stay in the yard behind the building at no cost.' }).expect(201);
+    await waitFor(async () => (await request(app).get('/api/v1/knowledge-base').set(auth(token))).body.data[0]?.status === 'ready');
+    const from = calls.length;
+    // Shares no word with the text: a word search alone would hand this to the team.
+    const r = await request(app).post('/api/v1/ai/assistant/ask').set(auth(token)).send({ question: 'Is there parking?' }).expect(200);
+    expect(r.body.data).toMatchObject({ reply: 'Yes, guests can park free of charge.', escalate: false });
+    expect(r.body.data.sources[0]).toMatchObject({ title: 'House rules' });
+    const chats = chatCalls(from);
+    expect(chats).toHaveLength(2);
+    for (const c of chats) {
+      expect(c.url.startsWith('https://api.grok.com/v1')).toBe(true);
+      expect(c.body).toMatchObject({ reasoning_effort: 'low', response_format: { type: 'json_object' } });
+      expect(c.body.max_tokens).toBeUndefined();
+      expect(c.body.max_completion_tokens).toBeGreaterThan(0);
+    }
+    // Nothing written about it: still goes to the team.
+    expect((await request(app).post('/api/v1/ai/assistant/ask').set(auth(token)).send({ question: 'Can I bring my elephant?' })).body.data.escalate).toBe(true);
+  });
+
+  it('is the reply brain when chosen; another AI takes over if its key stops working or credit runs out', async () => {
+    for (const key of ['xai-wrong-abcdefghijk', 'xai-nomoney-abcdefghijk']) {
+      const { token } = await registerOrg();
+      const orgId = await orgIdOf(token);
+      await connect(token, 'gemini', 'AIza-test-key-abcdefghijklmnop');
+      await put(token, key);
+      await IntegrationModel.updateOne({ organizationId: orgId, provider: 'grok' }, { status: 'connected' });
+      await setAi(token, { replyProvider: 'grok' });
+      expect((await chat(orgId, [{ role: 'user', content: 'Hello' }], { purpose: 'reply' })).provider).toBe('gemini');
+    }
+  });
+
+  it('writes down voice notes, but Gemini or OpenAI does it when connected', async () => {
+    const { token } = await registerOrg();
+    const orgId = await orgIdOf(token);
+    await put(token, 'xai-test-key-abcdefghijk').expect(200);
+    const from = calls.length;
+    expect(await transcribe(orgId, Buffer.from('audio'), 'voice.ogg', 'audio/ogg')).toMatchObject({ text: 'Do you have a room today?' });
+    expect(calls.slice(from).find((c) => c.url.endsWith('/stt'))!.body).toEqual(['model', 'file']); // the file must come last
+    await connect(token, 'gemini', 'AIza-test-key-abcdefghijklmnop');
+    await setAi(token, { provider: 'grok' });
+    expect((await request(app).get('/api/v1/ai/providers').set(auth(token))).body.data.jobs.transcribe.provider).toBe('gemini');
+  });
+
+  it('reads all past chats as soon as it is connected, and older knowledge when a search AI is added', async () => {
+    const { token } = await registerOrg();
+    const orgId = await orgIdOf(token);
+    const customer = await CustomerModel.create({ organizationId: orgId, fullName: 'Sita Rai' });
+    const c = await ConversationModel.create({ organizationId: orgId, customerId: customer._id, channel: 'email' });
+    const old = Date.now() - 200 * 86_400_000;
+    const msg = (direction: 'inbound' | 'outbound', body: string, i: number) => MessageModel.create({ organizationId: orgId, conversationId: c._id, customerId: customer._id, channel: 'email', direction, source: direction === 'inbound' ? 'customer' : 'agent', body, createdAt: new Date(old + i * 1000) });
+    await msg('inbound', 'Do you deliver to Pokhara?', 1);
+    await msg('outbound', 'Yes, we deliver to Pokhara in 2 days.', 2);
+    await request(app).post('/api/v1/knowledge-base/text').set(auth(token)).send({ title: 'Rooms', text: 'A deluxe room costs Rs 3500 per night including breakfast.' }).expect(201);
+
+    await put(token, 'xai-test-key-abcdefghijk').expect(200); // nothing else is pressed
+    await waitFor(async () => (await ChatMemoryModel.countDocuments({ organizationId: orgId })) === 1);
+    const r = await request(app).post('/api/v1/ai/assistant/ask').set(auth(token)).send({ question: 'do you deliver to pokhara' }).expect(200);
+    expect(r.body.data.sources.some((s: { type?: string }) => s.type === 'memory')).toBe(true);
+
+    await connect(token, 'gemini', 'AIza-test-key-abcdefghijklmnop');
+    await waitFor(async () => {
+      const p = (await request(app).get('/api/v1/ai/providers').set(auth(token))).body.data;
+      return p.jobs.embed?.provider === 'gemini' && p.relearn.knowledge === 0 && (await request(app).get('/api/v1/chat-memory').set(auth(token))).body.data.embedded === 1;
+    });
   });
 });

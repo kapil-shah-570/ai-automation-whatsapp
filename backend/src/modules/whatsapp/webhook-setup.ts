@@ -1,5 +1,6 @@
 import { env } from '../../config/env';
 import { BadRequest } from '../../common/errors';
+import { logger } from '../../common/logger';
 import { randomToken } from '../../common/utils/crypto';
 import { getIntegration, logIntegration } from '../integrations/integrations.service';
 import { IntegrationModel } from '../integrations/integration.model';
@@ -41,7 +42,15 @@ export const connectWebhook = async (orgId: string, opts: { replace?: boolean } 
   }
   // Meta replaces the whole field list: keep the ones the app already listens to.
   const fields = [...new Set([...(current?.fields ?? []).map((f) => f.name), ...WEBHOOK_FIELDS])];
-  await waClient.setAppWebhook(app, appId, { object: WEBHOOK_OBJECT, callback_url: callbackUrl, verify_token: verifyToken, fields: fields.join(',') });
+  const set = (list: string[]) => waClient.setAppWebhook(app, appId, { object: WEBHOOK_OBJECT, callback_url: callbackUrl, verify_token: verifyToken, fields: list.join(',') });
+  try {
+    await set(fields);
+  } catch (err) {
+    // Meta refuses the whole list when one old field is no longer allowed for the app. This app needs only its own two.
+    if (fields.length === WEBHOOK_FIELDS.length) throw err;
+    logger.warn({ orgId, err: (err as Error).message, fields: fields.length }, 'Meta refused the existing webhook fields; subscribing to the needed ones only');
+    await set(WEBHOOK_FIELDS);
+  }
   await logIntegration(orgId, 'whatsapp', 'webhook.connect', true, callbackUrl);
   return { connected: true, callbackUrl };
 };
